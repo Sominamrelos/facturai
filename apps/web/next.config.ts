@@ -1,8 +1,14 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  transpilePackages: ["@facturai/arca", "@facturai/invoicing", "@facturai/agent", "@facturai/pdf"],
-  serverExternalPackages: ["pdfkit", "node-forge"],
+  transpilePackages: [
+    "@facturai/arca",
+    "@facturai/invoicing",
+    "@facturai/agent",
+    "@facturai/pdf",
+    "@facturai/db",
+  ],
+  serverExternalPackages: ["pdfkit", "node-forge", "@electric-sql/pglite", "pg"],
 };
 
 export default nextConfig;

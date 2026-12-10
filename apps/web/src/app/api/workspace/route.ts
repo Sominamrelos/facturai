@@ -1,17 +1,22 @@
 import { NextResponse } from "next/server";
-import { getWorkspaceStore } from "@/lib/store";
+import { getAuthenticatedContext, getRuntimeInfo } from "@/lib/server";
 
 export async function GET() {
-  const store = getWorkspaceStore();
+  const ctx = await getAuthenticatedContext();
+  if (!ctx) {
+    return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+  }
+
   const [emisor, clientes, comprobantes, resumen, runtime] = await Promise.all([
-    store.getEmisor(),
-    store.buscarClientes(""),
-    store.listarComprobantes({ limite: 50 }),
-    store.resumenFacturacion("mes_actual"),
-    store.getRuntimeInfo(),
+    ctx.repo.getEmisor(),
+    ctx.repo.buscarClientes(""),
+    ctx.repo.listarComprobantes({ limite: 50 }),
+    ctx.repo.resumenFacturacion("mes_actual"),
+    getRuntimeInfo(),
   ]);
 
   return NextResponse.json({
+    user: ctx.session.user,
     emisor,
     clientes,
     comprobantes,

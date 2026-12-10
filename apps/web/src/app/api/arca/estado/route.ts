@@ -1,6 +1,6 @@
 import { PadronA5Client, Wsfev1Client, type ArcaEnvironment } from "@facturai/arca";
 import { NextResponse } from "next/server";
-import { getWorkspaceStore } from "@/lib/store";
+import { getRuntimeInfo } from "@/lib/server";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -10,13 +10,12 @@ export async function GET(request: Request) {
   const startedAt = Date.now();
   const wsfe = new Wsfev1Client({ env, timeoutMs: 12_000 });
   const padron = new PadronA5Client({ env, timeoutMs: 12_000 });
-  const store = getWorkspaceStore();
 
   try {
     const [wsfev1, padronA5, runtime] = await Promise.all([
       wsfe.dummy(),
       padron.dummy(),
-      store.getRuntimeInfo(),
+      getRuntimeInfo(),
     ]);
 
     return NextResponse.json({

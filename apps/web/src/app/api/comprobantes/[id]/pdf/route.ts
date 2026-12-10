@@ -1,17 +1,21 @@
 import { generarFacturaPdf } from "@facturai/pdf";
 import { NextResponse } from "next/server";
-import { getWorkspaceStore } from "@/lib/store";
+import { getAuthenticatedContext, getRuntimeInfo } from "@/lib/server";
 
 export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const ctx = await getAuthenticatedContext();
+  if (!ctx) {
+    return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+  }
+
   const { id } = await context.params;
-  const store = getWorkspaceStore();
   const [comprobante, emisor, runtime] = await Promise.all([
-    store.obtenerComprobante(id),
-    store.getEmisor(),
-    store.getRuntimeInfo(),
+    ctx.repo.obtenerComprobante(id),
+    ctx.repo.getEmisor(),
+    getRuntimeInfo(),
   ]);
 
   if (!comprobante) {

@@ -1,7 +1,7 @@
 import { runFacturaiAgent } from "@facturai/agent";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getWorkspaceStore } from "@/lib/store";
+import { getAuthenticatedContext } from "@/lib/server";
 
 const ChatRequestSchema = z.object({
   messages: z
@@ -16,6 +16,11 @@ const ChatRequestSchema = z.object({
 
 export async function POST(request: Request) {
   try {
+    const ctx = await getAuthenticatedContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "Iniciá sesión para usar el agente." }, { status: 401 });
+    }
+
     const body = await request.json();
     const parsed = ChatRequestSchema.safeParse(body);
     if (!parsed.success) {
@@ -25,9 +30,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const store = getWorkspaceStore();
     const result = await runFacturaiAgent({
-      store,
+      store: ctx.repo,
       messages: parsed.data.messages,
     });
 

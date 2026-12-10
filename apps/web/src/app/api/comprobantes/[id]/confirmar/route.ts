@@ -1,16 +1,20 @@
 import { ArcaError } from "@facturai/arca";
 import { InvoicingRuleError } from "@facturai/invoicing";
 import { NextResponse } from "next/server";
-import { getWorkspaceStore } from "@/lib/store";
+import { getAuthenticatedContext } from "@/lib/server";
 
 export async function POST(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    const ctx = await getAuthenticatedContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+    }
+
     const { id } = await context.params;
-    const store = getWorkspaceStore();
-    const result = await store.confirmarYEmitir(id);
+    const result = await ctx.repo.confirmarYEmitir(id);
     return NextResponse.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Error emitiendo comprobante.";

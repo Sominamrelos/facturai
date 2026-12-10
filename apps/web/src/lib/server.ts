@@ -1,0 +1,160 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { ArcaClient, type ArcaEnvironment } from "@facturai/arca";
+import {
+  AuthService,
+  createFacturaiDb,
+  seedDemoAccount,
+  TenantFacturaiRepository,
+  type AuthSessionContext,
+  type DbHandle,
+} from "@facturai/db";
+import { cookies } from "next/headers";
+import type { NextResponse } from "next/server";
+
+export const SESSION_COOKIE_NAME = "facturai_session";
+
+const globalState = globalThis as unknown as {
+  __facturaiDbPromise?: Promise<DbHandle>;
+  __facturaiArcaPromise?: Promise<ArcaClient | null>;
+};
+
+export async function getDbHandle(): Promise<DbHandle> {
+  if (!globalState.__facturaiDbPromise) {
+    globalState.__facturaiDbPromise = (async () => {
+      const pgliteDir = path.resolve(/*turbopackIgnore: true*/ process.cwd(), ".data/pglite");
+      const handle = await createFacturaiDb({ pgliteDataDir: pgliteDir });
+      await seedDemoAccount(handle.db);
+      return handle;
+    })();
+  }
+  return globalState.__facturaiDbPromise;
+}
+
+export async function getAuthService(): Promise<AuthService> {
+  const { db } = await getDbHandle();
+  return new AuthService(db);
+}
+
+export async function getRealArcaClient(): Promise<ArcaClient | null> {
+  if (!globalState.__facturaiArcaPromise) {
+    globalState.__facturaiArcaPromise = (async () => {
+      const certPath = process.env.ARCA_CERT_PATH;
+      const keyPath = process.env.ARCA_KEY_PATH;
+      const cuit = process.env.ARCA_CUIT;
+      if (!certPath || !keyPath || !cuit) return null;
+
+      const rootDir = path.resolve(process.cwd(), "../..");
+      const resolvedCert = path.resolve(/*turbopackIgnore: true*/ rootDir, certPath);
+      const resolvedKey = path.resolve(/*turbopackIgnore: true*/ rootDir, keyPath);
+
+      try {
+        await Promise.all([fs.access(resolvedCert), fs.access(resolvedKey)]);
+      } catch {
+        return null;
+      }
+
+      const env = (process.env.ARCA_ENV as ArcaEnvironment | undefined) ?? "homologacion";
+      const cacheDir = path.resolve(
+        /*turbopackIgnore: true*/ rootDir,
+        process.env.ARCA_TICKET_CACHE_DIR ?? ".arca-cache",
+      );
+
+      return ArcaClient.fromFiles({
+        env,
+        cuit,
+        certPath: resolvedCert,
+        keyPath: resolvedKey,
+        ticketCacheDir: cacheDir,
+      });
+    })();
+  }
+  return globalState.__facturaiArcaPromise;
+}
+
+export interface RuntimeInfo {
+  arcaMode: "arca-homologacion" | "arca-produccion" | "sandbox-demo";
+  llmConfigured: boolean;
+  llmProvider: string;
+  dbDriver: "postgres" | "pglite";
+}
+
+export async function getRuntimeInfo(): Promise<RuntimeInfo> {
+  const [handle, real] = await Promise.all([getDbHandle(), getRealArcaClient()]);
+  const arcaMode = real
+    ? real.env === "produccion"
+      ? "arca-produccion"
+      : "arca-homologacion"
+    : "sandbox-demo";
+
+  const llmProvider = process.env.GOOGLE_GENERATIVE_AI_API_KEY
+    ? "Gemini"
+    : process.env.OPENAI_API_KEY
+      ? "OpenAI"
+      : process.env.ANTHROPIC_API_KEY
+        ? "Claude"
+        : "Demo local";
+
+  return {
+    arcaMode,
+    llmConfigured: llmProvider !== "Demo local",
+    llmProvider,
+    dbDriver: handle.driver,
+  };
+}
+
+export async function getCurrentSession(): Promise<AuthSessionContext | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return null;
+  const auth = await getAuthService();
+  return auth.validateSession(token);
+}
+
+export async function getAuthenticatedContext(): Promise<{
+  session: AuthSessionContext;
+  repo: TenantFacturaiRepository;
+} | null> {
+  const session = await getCurrentSession();
+  if (!session) return null;
+
+  const [{ db }, arcaClient] = await Promise.all([getDbHandle(), getRealArcaClient()]);
+  const repo = new TenantFacturaiRepository({
+    db,
+    emisorId: session.emisorId,
+    arcaClient,
+  });
+
+  return { session, repo };
+}
+
+export function attachSessionCookie(
+  response: NextResponse,
+  sessionToken: string,
+  expiresAt: Date,
+  request?: Request,
+): NextResponse {
+  const isHttps = request
+    ? request.url.startsWith("https://") ||
+      request.headers.get("x-forwarded-proto") === "https"
+    : process.env.NODE_ENV === "production";
+
+  response.cookies.set(SESSION_COOKIE_NAME, sessionToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    secure: isHttps,
+    expires: expiresAt,
+  });
+  return response;
+}
+
+export function clearSessionCookie(response: NextResponse): NextResponse {
+  response.cookies.set(SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  return response;
+}

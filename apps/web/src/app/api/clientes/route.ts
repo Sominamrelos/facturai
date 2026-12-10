@@ -1,7 +1,7 @@
 import { CONDICION_IVA_RECEPTOR, DOC_TIPO, isValidCuit, normalizeCuit } from "@facturai/arca";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getWorkspaceStore } from "@/lib/store";
+import { getAuthenticatedContext } from "@/lib/server";
 
 const CrearClienteSchema = z.object({
   nombre: z.string().min(2, "Ingresá el nombre o razón social."),
@@ -14,6 +14,11 @@ const CrearClienteSchema = z.object({
 
 export async function POST(request: Request) {
   try {
+    const ctx = await getAuthenticatedContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+    }
+
     const body = await request.json();
     const parsed = CrearClienteSchema.safeParse(body);
     if (!parsed.success) {
@@ -32,8 +37,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const store = getWorkspaceStore();
-    const cliente = await store.guardarCliente({
+    const cliente = await ctx.repo.guardarCliente({
       nombre: data.nombre.trim(),
       docTipo: data.docTipo,
       docNro: data.docTipo === DOC_TIPO.SIN_IDENTIFICAR ? "0" : digits,
