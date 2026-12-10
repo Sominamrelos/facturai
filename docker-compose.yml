@@ -4,18 +4,40 @@ services:
     container_name: facturai-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: facturai
-      POSTGRES_PASSWORD: facturai_dev_password
-      POSTGRES_DB: facturai
+      POSTGRES_USER: ${POSTGRES_USER:-facturai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-facturai_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-facturai}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - facturai_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U facturai -d facturai"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-facturai} -d ${POSTGRES_DB:-facturai}"]
       interval: 5s
       timeout: 5s
       retries: 5
 
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: facturai-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-facturai}:${POSTGRES_PASSWORD:-facturai_dev_password}@postgres:5432/${POSTGRES_DB:-facturai}
+      ARCA_TICKET_CACHE_DIR: /app/.arca-cache
+    volumes:
+      - facturai_arca_cache:/app/.arca-cache
+
 volumes:
   facturai_pgdata:
+  facturai_arca_cache:

@@ -39,12 +39,36 @@ export async function getAuthService(): Promise<AuthService> {
 export async function getRealArcaClient(): Promise<ArcaClient | null> {
   if (!globalState.__facturaiArcaPromise) {
     globalState.__facturaiArcaPromise = (async () => {
+      const cuit = process.env.ARCA_CUIT;
+      if (!cuit) return null;
+
+      const env = (process.env.ARCA_ENV as ArcaEnvironment | undefined) ?? "homologacion";
+      const rootDir = path.resolve(process.cwd(), "../..");
+      const cacheDir = path.resolve(
+        /*turbopackIgnore: true*/ rootDir,
+        process.env.ARCA_TICKET_CACHE_DIR ?? ".arca-cache",
+      );
+
+      // Opción 1: certificado y clave por variables de entorno Base64 (ideal para PaaS / Docker secrets)
+      const certB64 = process.env.ARCA_CERT_PEM_BASE64;
+      const keyB64 = process.env.ARCA_KEY_PEM_BASE64;
+      if (certB64 && keyB64) {
+        return new ArcaClient({
+          env,
+          cuit,
+          credentials: {
+            certPem: Buffer.from(certB64, "base64").toString("utf8"),
+            keyPem: Buffer.from(keyB64, "base64").toString("utf8"),
+          },
+          ticketCacheDir: cacheDir,
+        });
+      }
+
+      // Opción 2: rutas a archivos PEM en disco / volumen montado
       const certPath = process.env.ARCA_CERT_PATH;
       const keyPath = process.env.ARCA_KEY_PATH;
-      const cuit = process.env.ARCA_CUIT;
-      if (!certPath || !keyPath || !cuit) return null;
+      if (!certPath || !keyPath) return null;
 
-      const rootDir = path.resolve(process.cwd(), "../..");
       const resolvedCert = path.resolve(/*turbopackIgnore: true*/ rootDir, certPath);
       const resolvedKey = path.resolve(/*turbopackIgnore: true*/ rootDir, keyPath);
 
@@ -53,12 +77,6 @@ export async function getRealArcaClient(): Promise<ArcaClient | null> {
       } catch {
         return null;
       }
-
-      const env = (process.env.ARCA_ENV as ArcaEnvironment | undefined) ?? "homologacion";
-      const cacheDir = path.resolve(
-        /*turbopackIgnore: true*/ rootDir,
-        process.env.ARCA_TICKET_CACHE_DIR ?? ".arca-cache",
-      );
 
       return ArcaClient.fromFiles({
         env,

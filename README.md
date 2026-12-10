@@ -37,10 +37,20 @@ pnpm dev
 
 Al abrir la app podés ingresar en un clic con la cuenta demo (`demo@facturai.ar` / `demo1234`) o registrar tu propia cuenta con tu CUIT.
 
-### Levantar PostgreSQL 16 con Docker (opcional)
+### Despliegue con Docker (VPS, Coolify, Dokploy, Railway, Render o Fly.io)
+
+Levantá **FacturAI + PostgreSQL 16** en producción con un solo comando:
 
 ```bash
-docker compose up -d
+docker compose up -d --build
+```
+
+- Healthcheck listo en `GET /api/health`.
+- Si desplegás en **Railway**, **Render**, **Fly.io** o **Coolify**, apuntá directamente al `Dockerfile` de la raíz, agregá un servicio PostgreSQL (`DATABASE_URL`) y opcionalmente cargá `ARCA_CERT_PEM_BASE64` y `ARCA_KEY_PEM_BASE64` como secretos.
+- Para levantar **solo** PostgreSQL 16 durante el desarrollo local:
+
+```bash
+docker compose up -d postgres
 # Agregá DATABASE_URL=postgresql://facturai:facturai_dev_password@localhost:5432/facturai en .env
 pnpm --filter @facturai/db db:push
 ```
