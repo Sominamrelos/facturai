@@ -1,0 +1,83 @@
+import { generarFacturaPdf } from "@facturai/pdf";
+import { NextResponse } from "next/server";
+import { getWorkspaceStore } from "@/lib/store";
+
+export async function GET(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const { id } = await context.params;
+  const store = getWorkspaceStore();
+  const [comprobante, emisor, runtime] = await Promise.all([
+    store.obtenerComprobante(id),
+    store.getEmisor(),
+    store.getRuntimeInfo(),
+  ]);
+
+  if (!comprobante) {
+    return NextResponse.json({ error: "Comprobante no encontrado." }, { status: 404 });
+  }
+  if (comprobante.estado !== "emitido" || !comprobante.cae || !comprobante.cbteNro) {
+    return NextResponse.json(
+      { error: "El PDF solo está disponible para comprobantes ya autorizados con CAE." },
+      { status: 400 },
+    );
+  }
+
+  const tituloDocumento =
+    comprobante.clase === "nota_credito"
+      ? "Nota de Crédito"
+      : comprobante.clase === "nota_debito"
+        ? "Nota de Débito"
+        : "Factura";
+
+  const pdfBuffer = await generarFacturaPdf({
+    letra: comprobante.letra,
+    cbteTipo: comprobante.cbteTipo,
+    tituloDocumento,
+    ptoVta: comprobante.ptoVta,
+    cbteNro: comprobante.cbteNro,
+    fechaEmision: comprobante.fechaEmision,
+    fechaServicioDesde: comprobante.fechaServicioDesde,
+    fechaServicioHasta: comprobante.fechaServicioHasta,
+    fechaVtoPago: comprobante.fechaVtoPago,
+    emisor: {
+      razonSocial: emisor.razonSocial,
+      cuit: emisor.cuit,
+      condicionIvaLabel: emisor.condicionIvaLabel,
+      domicilio: emisor.domicilio,
+      ingresosBrutos: emisor.ingresosBrutos,
+      inicioActividades: emisor.inicioActividades,
+    },
+    receptor: comprobante.receptor,
+    items: comprobante.items.map((it) => ({
+      descripcion: it.descripcion,
+      cantidad: it.cantidad,
+      precioUnitario: it.precioUnitario,
+      subtotal: Math.round(it.cantidad * it.precioUnitario * 100) / 100,
+    })),
+    impNeto: comprobante.impNeto,
+    impIVA: comprobante.impIVA,
+    impTotal: comprobante.impTotal,
+    moneda: comprobante.moneda,
+    cotizacion: comprobante.cotizacion,
+    cae: comprobante.cae,
+    caeFchVto: comprobante.caeFchVto ?? "",
+    qrUrl: comprobante.qrUrl,
+    comprobanteAsociado: comprobante.comprobantesAsociados?.[0],
+    esHomologacionODemo: runtime.arcaMode !== "arca-produccion",
+  });
+
+  const pv = String(comprobante.ptoVta).padStart(4, "0");
+  const nro = String(comprobante.cbteNro).padStart(8, "0");
+  const filename = `${comprobante.clase}_${comprobante.letra}_${pv}-${nro}.pdf`;
+
+  return new NextResponse(new Uint8Array(pdfBuffer), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${filename}"`,
+      "Cache-Control": "no-store",
+    },
+  });
+}

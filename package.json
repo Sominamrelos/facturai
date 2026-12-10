@@ -1,0 +1,24 @@
+{
+  "name": "facturai",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @facturai/web dev",
+    "build": "pnpm --filter @facturai/web build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @facturai/web typecheck",
+    "arca:estado": "pnpm --filter @facturai/arca estado",
+    "arca:emitir-prueba": "pnpm --filter @facturai/arca emitir-prueba"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "@facturai/pdf",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Generador de PDF de comprobantes ARCA con código QR oficial (RG 4892).",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@facturai/arca": "workspace:*",
+    "@facturai/invoicing": "workspace:*",
+    "pdfkit": "^0.21.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/pdfkit": "^0.17.2",
+    "@types/qrcode": "^1.5.5"
+  }
+}

@@ -1,0 +1,493 @@
+import {
+  CONCEPTO,
+  CONDICION_IVA_RECEPTOR,
+  DOC_TIPO,
+  MONEDA,
+  formatCuit,
+  isValidCuit,
+} from "@facturai/arca";
+import type { FacturaiTools } from "./tools";
+import type { AgentMessage, AgentTurnResult, ClienteRecord, ComprobanteRecord, ToolEvent } from "./types";
+
+const MONTHS: Record<string, number> = {
+  enero: 1,
+  febrero: 2,
+  marzo: 3,
+  abril: 4,
+  mayo: 5,
+  junio: 6,
+  julio: 7,
+  agosto: 8,
+  septiembre: 9,
+  setiembre: 9,
+  octubre: 10,
+  noviembre: 11,
+  diciembre: 12,
+};
+
+function parseAmount(text: string): { amount: number; moneda: string } | null {
+  const isUsd = /\b(usd|u\$s|d[oó]lares?)\b/i.test(text);
+
+  // Soporta jerga rioplatense: "85 lucas", "120k"
+  const lucas = text.match(/\b(\d+(?:[.,]\d+)?)\s*(?:lucas?|k)\b/i);
+  if (lucas?.[1]) {
+    const num = Number(lucas[1].replace(",", "."));
+    if (num > 0) return { amount: Math.round(num * 1000 * 100) / 100, moneda: isUsd ? MONEDA.DOLARES : MONEDA.PESOS };
+  }
+
+  // Quita CUITs y números de comprobante antes de buscar importes
+  const withoutIds = text
+    .replace(/\b\d{2}-?\d{8}-?\d\b/g, " ")
+    .replace(/\b\d{4}-\d{8}\b/g, " ");
+
+  const matches = [...withoutIds.matchAll(/(?:\$|ars|usd|u\$s)?\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)/gi)];
+  for (const m of matches) {
+    const raw = m[1];
+    if (!raw) continue;
+    // Ignorar años como 2025/2026 si hay otros números, o días cortos de fechas
+    const normalized = raw.includes(".") && raw.includes(",")
+      ? raw.replaceAll(".", "").replace(",", ".")
+      : raw.includes(".") && /\.\d{3}(?:\.|$)/.test(raw)
+        ? raw.replaceAll(".", "")
+        : raw.replace(",", ".");
+    const num = Number(normalized);
+    if (num >= 10 && num !== 2025 && num !== 2026 && num !== 2027) {
+      return { amount: num, moneda: isUsd ? MONEDA.DOLARES : MONEDA.PESOS };
+    }
+  }
+  return null;
+}
+
+function extractMonthRange(text: string): { desde: string; hasta: string; label: string } | undefined {
+  const lower = text.toLowerCase();
+  const nowAr = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const year = nowAr.getUTCFullYear();
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  for (const [name, monthNum] of Object.entries(MONTHS)) {
+    if (new RegExp(`\\b${name}\\b`, "i").test(lower)) {
+      const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+      return {
+        desde: `${year}${pad(monthNum)}01`,
+        hasta: `${year}${pad(monthNum)}${pad(lastDay)}`,
+        label: `${name} ${year}`,
+      };
+    }
+  }
+  return undefined;
+}
+
+function extractCuit(text: string): string | null {
+  const m = text.match(/\b(\d{2}-?\d{8}-?\d)\b/);
+  if (!m?.[1]) return null;
+  const digits = m[1].replace(/[^0-9]/g, "");
+  return digits.length === 11 ? digits : null;
+}
+
+function extractConcept(text: string): string | null {
+  const withoutAmounts = text
+    .replace(/\b\d{2}-?\d{8}-?\d\b/g, " ")
+    .replace(/\b(?:por\s+)?(?:\$|ars|usd|u\$s)?\s*\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?(?:\s*(?:pesos|ars|usd|d[oó]lares?))?/gi, " ")
+    .replace(/\b(?:por\s+)?(?:\$|ars|usd|u\$s)?\s*\d+(?:[.,]\d+)?\s*(?:lucas?|k|pesos|ars|usd|d[oó]lares?)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const m = withoutAmounts.match(/\b(?:por|en concepto de|concepto)\s+(.+?)(?:[,;?!]|$)/i);
+  if (m?.[1]) {
+    const cleaned = m[1]
+      .replace(/\b(?:a|para)\s+[A-ZÁÉÍÓÚÑ][^,]+$/u, "")
+      .replace(/\b(?:de|por)\s*$/i, "")
+      .trim();
+    if (cleaned.length >= 2) {
+      return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    }
+  }
+  return null;
+}
+
+function extractClientHint(text: string): string | null {
+  if (/consumidor\s+final/i.test(text)) {
+    return "Consumidor Final";
+  }
+  const m = text.match(
+    /\b(?:a|para)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ][A-ZÁÉÍÓÚÑa-záéíóúñ.\s]{1,40}?)(?=\s+(?:\$|ars|usd|\d|por\b|en\b|con\b|de\s+\$)|[.,;?!]|$)/u,
+  );
+  if (m?.[1]) {
+    const candidate = m[1].replace(/^(?:la|el|los|las)\s+/i, "").trim();
+    if (candidate && !/^(factura|comprobante|nota|mes|servicio)/i.test(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function formatMoneyAr(amount: number, moneda: string): string {
+  const prefix = moneda === MONEDA.DOLARES ? "USD " : "$";
+  return `${prefix}${amount.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * Agente determinístico en español rioplatense para el modo Demo sin API key de LLM.
+ * Ejecuta exactamente las mismas herramientas seguras (`FacturaiTools`) y validaciones de `@facturai/invoicing`.
+ */
+export async function runLocalDemoAgent(params: {
+  messages: AgentMessage[];
+  tools: FacturaiTools;
+  toolEvents: ToolEvent[];
+  getDraftCreated: () => ComprobanteRecord | undefined;
+}): Promise<AgentTurnResult> {
+  const { messages, tools, toolEvents, getDraftCreated } = params;
+  const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content.trim() ?? "";
+  const lower = lastUser.toLowerCase();
+
+  // Contexto combinado con el turno anterior si el usuario está completando un dato faltante
+  const recentUserText = messages
+    .filter((m) => m.role === "user")
+    .slice(-2)
+    .map((m) => m.content)
+    .join(" ");
+
+  const execOpts = { toolCallId: "demo-local", messages: [] as never[], context: {} };
+
+  // 1. Nota de crédito / anulación
+  if (/\b(anul[aá]|nota\s+de\s+cr[eé]dito|nc\b)/i.test(lower)) {
+    const numMatch = lastUser.match(/(?:\d{4}-)?0*(\d{1,8})\b/);
+    if (!numMatch?.[1]) {
+      return {
+        reply: "¿Qué número de factura querés anular? Por ejemplo: *\"Anulá la factura 124\"*.",
+        toolEvents,
+        mode: "demo-local",
+      };
+    }
+    const facturaNumero = Number(numMatch[1]);
+    const res = (await tools.prepararNotaCredito.execute(
+      { facturaNumero, motivo: "Anulación solicitada por el usuario" },
+      execOpts,
+    )) as { ok: boolean; error?: string; comprobanteOriginal?: string; letra?: string; impTotal?: number };
+
+    if (!res.ok) {
+      return {
+        reply: `${res.error ?? "No pude armar la nota de crédito."} Podés ver tus números emitidos pidiendo *"listar comprobantes"*.`,
+        toolEvents,
+        mode: "demo-local",
+      };
+    }
+
+    return {
+      reply: `Listo, armé el borrador de **Nota de Crédito ${res.letra}** para anular el comprobante **${res.comprobanteOriginal}** por **${formatMoneyAr(res.impTotal ?? 0, MONEDA.PESOS)}**.\n\nRevisá la vista previa y tocá **Confirmar y emitir en ARCA** cuando quieras autorizarla.`,
+      draftCreated: getDraftCreated(),
+      toolEvents,
+      mode: "demo-local",
+    };
+  }
+
+  // 2. Resumen de facturación / tope monotributo
+  if (/\b(cu[aá]nto\s+factur|resumen|tope|categor[ií]a|monotributo|total\s+del\s+mes|trimestre)\b/i.test(lower)) {
+    const periodo = /trimestre/i.test(lower)
+      ? "trimestre"
+      : /a[nñ]o|anual/i.test(lower)
+        ? "anio"
+        : /anterior|pasado/i.test(lower)
+          ? "mes_anterior"
+          : "mes_actual";
+    const resumen = (await tools.resumenFacturacion.execute({ periodo }, execOpts)) as {
+      periodo: string;
+      cantidadEmitidos: number;
+      totalNetoPeriodo: number;
+      acumuladoUltimos12Meses: number;
+      categoriaMonotributo?: string;
+      topeAnualMonotributo?: number;
+      porcentajeTopeMonotributo?: number;
+    };
+
+    const lines = [
+      `📊 **Resumen (${resumen.periodo.replace("_", " ")})**`,
+      `• Comprobantes emitidos: **${resumen.cantidadEmitidos}**`,
+      `• Total neto facturado: **${formatMoneyAr(resumen.totalNetoPeriodo, MONEDA.PESOS)}**`,
+    ];
+
+    if (resumen.categoriaMonotributo && resumen.topeAnualMonotributo) {
+      const pct = resumen.porcentajeTopeMonotributo ?? 0;
+      const alerta = pct >= 80 ? " ⚠️ Estás cerca del tope, revisalo con tu contador." : "";
+      lines.push(
+        `• Monotributo **Cat. ${resumen.categoriaMonotributo}**: llevás **${formatMoneyAr(resumen.acumuladoUltimos12Meses, MONEDA.PESOS)}** acumulados en los últimos 12 meses (**${pct}%** del tope de ${formatMoneyAr(resumen.topeAnualMonotributo, MONEDA.PESOS)}).${alerta}`,
+      );
+    }
+
+    return { reply: lines.join("\n"), toolEvents, mode: "demo-local" };
+  }
+
+  // 3. Listar comprobantes
+  if (/\b(list[aá]|mostr[aá]|historial|[uú]ltimas?\s+facturas|mis\s+facturas|comprobantes)\b/i.test(lower)) {
+    const res = (await tools.listarComprobantes.execute({ limite: 8 }, execOpts)) as {
+      cantidad: number;
+      comprobantes: Array<{ tipo: string; numero: string; cliente: string; total: number; estado: string }>;
+    };
+
+    if (res.cantidad === 0) {
+      return { reply: "Todavía no tenés comprobantes registrados.", toolEvents, mode: "demo-local" };
+    }
+
+    const rows = res.comprobantes
+      .map(
+        (c) =>
+          `• **${c.tipo} ${c.numero}** — ${c.cliente} — ${formatMoneyAr(c.total, MONEDA.PESOS)} _(${c.estado})_`,
+      )
+      .join("\n");
+
+    return {
+      reply: `Estos son tus últimos comprobantes:\n\n${rows}`,
+      toolEvents,
+      mode: "demo-local",
+    };
+  }
+
+  // 4. Consulta directa de CUIT en padrón (sin orden de facturar)
+  const cuitInMsg = extractCuit(lastUser);
+  if (cuitInMsg && !/\b(factur|haceme|emit|cobr)/i.test(lower)) {
+    const res = (await tools.consultarCuit.execute({ cuit: cuitInMsg }, execOpts)) as {
+      ok: boolean;
+      error?: string;
+      persona?: {
+        cuit: string;
+        nombreCompleto: string;
+        estadoClave: string;
+        esMonotributista: boolean;
+        esResponsableInscripto: boolean;
+        categoriaMonotributo?: string;
+        domicilioFiscal?: { direccion?: string; localidad?: string };
+      };
+    };
+
+    if (!res.ok || !res.persona) {
+      return { reply: res.error ?? "No pude consultar ese CUIT en el padrón.", toolEvents, mode: "demo-local" };
+    }
+
+    const p = res.persona;
+    const cond = p.esResponsableInscripto
+      ? "IVA Responsable Inscripto"
+      : p.esMonotributista
+        ? `Responsable Monotributo${p.categoriaMonotributo ? ` (${p.categoriaMonotributo})` : ""}`
+        : "Consumidor Final / Exento";
+
+    return {
+      reply:
+        `**${p.nombreCompleto}** (CUIT ${formatCuit(p.cuit)})\n` +
+        `• Condición frente al IVA: **${cond}**\n` +
+        `• Estado en padrón: ${p.estadoClave}` +
+        (p.domicilioFiscal?.direccion ? `\n• Domicilio fiscal: ${p.domicilioFiscal.direccion}` : "") +
+        `\n\n¿Querés que prepare una factura para este CUIT?`,
+      toolEvents,
+      mode: "demo-local",
+    };
+  }
+
+  // 5. Agenda de clientes
+  if (/\b(clientes?|agenda)\b/i.test(lower) && !/\b(factur|haceme|emit)/i.test(lower)) {
+    const res = (await tools.buscarCliente.execute({ texto: "" }, execOpts)) as {
+      clientes: ClienteRecord[];
+    };
+    const rows = res.clientes
+      .map((c) => `• **${c.nombre}** (${c.docTipo === DOC_TIPO.CUIT ? formatCuit(c.docNro) : "Consumidor Final"})`)
+      .join("\n");
+    return {
+      reply: `Tus clientes guardados en la agenda:\n\n${rows}\n\nPodés decirme por ejemplo: *"Facturale a ${res.clientes[0]?.nombre ?? "Juan"} 85.000 por consultoría"*.`,
+      toolEvents,
+      mode: "demo-local",
+    };
+  }
+
+  // 6. Intención de facturación (principal)
+  const looksLikeInvoice =
+    /\b(factur|haceme|emit|cobr|arm[aá]|prepar[aá])/i.test(recentUserText) ||
+    parseAmount(lastUser) !== null;
+
+  if (looksLikeInvoice) {
+    const amountInfo = parseAmount(lastUser) ?? parseAmount(recentUserText);
+    const cuit = extractCuit(lastUser) ?? extractCuit(recentUserText);
+    const clientHint = extractClientHint(lastUser) ?? extractClientHint(recentUserText);
+    const concept = extractConcept(lastUser) ?? extractConcept(recentUserText);
+    const monthRange = extractMonthRange(lastUser) ?? extractMonthRange(recentUserText);
+
+    // Resolver cliente
+    let receptor: {
+      clienteId?: string;
+      nombre: string;
+      docTipo: (typeof DOC_TIPO)[keyof typeof DOC_TIPO];
+      docNro: string;
+      condicionIvaId: (typeof CONDICION_IVA_RECEPTOR)[keyof typeof CONDICION_IVA_RECEPTOR];
+      email?: string;
+    } | null = null;
+
+    if (cuit) {
+      const agenda = (await tools.buscarCliente.execute({ texto: cuit }, execOpts)) as {
+        clientes: ClienteRecord[];
+      };
+      if (agenda.clientes[0]) {
+        const c = agenda.clientes[0];
+        receptor = {
+          clienteId: c.id,
+          nombre: c.nombre,
+          docTipo: c.docTipo,
+          docNro: c.docNro,
+          condicionIvaId: c.condicionIvaId,
+          email: c.email,
+        };
+      } else if (isValidCuit(cuit)) {
+        const pad = (await tools.consultarCuit.execute({ cuit }, execOpts)) as {
+          ok: boolean;
+          error?: string;
+          persona?: {
+            cuit: string;
+            nombreCompleto: string;
+            condicionIvaReceptorId: (typeof CONDICION_IVA_RECEPTOR)[keyof typeof CONDICION_IVA_RECEPTOR];
+          };
+        };
+        if (!pad.ok || !pad.persona) {
+          return {
+            reply: `No pude validar el CUIT ${cuit} en el padrón: ${pad.error ?? "no encontrado"}.`,
+            toolEvents,
+            mode: "demo-local",
+          };
+        }
+        receptor = {
+          nombre: pad.persona.nombreCompleto,
+          docTipo: DOC_TIPO.CUIT,
+          docNro: pad.persona.cuit,
+          condicionIvaId: pad.persona.condicionIvaReceptorId,
+        };
+      } else {
+        return {
+          reply: `El CUIT **${cuit}** tiene el dígito verificador incorrecto. ¿Lo revisás y me lo pasás de nuevo?`,
+          toolEvents,
+          mode: "demo-local",
+        };
+      }
+    } else if (clientHint) {
+      if (/consumidor\s+final/i.test(clientHint)) {
+        receptor = {
+          nombre: "Consumidor Final",
+          docTipo: DOC_TIPO.SIN_IDENTIFICAR,
+          docNro: "0",
+          condicionIvaId: CONDICION_IVA_RECEPTOR.CONSUMIDOR_FINAL,
+        };
+      } else {
+        const agenda = (await tools.buscarCliente.execute({ texto: clientHint }, execOpts)) as {
+          clientes: ClienteRecord[];
+        };
+        if (agenda.clientes.length > 1) {
+          const opciones = agenda.clientes
+            .map((c) => `• **${c.nombre}** (${c.docTipo === DOC_TIPO.CUIT ? formatCuit(c.docNro) : "Consumidor Final"})`)
+            .join("\n");
+          return {
+            reply: `Encontré varios clientes que coinciden con **"${clientHint}"**:\n\n${opciones}\n\n¿A cuál le facturo?`,
+            toolEvents,
+            mode: "demo-local",
+          };
+        }
+        if (agenda.clientes.length === 1) {
+          const c = agenda.clientes[0]!;
+          receptor = {
+            clienteId: c.id,
+            nombre: c.nombre,
+            docTipo: c.docTipo,
+            docNro: c.docNro,
+            condicionIvaId: c.condicionIvaId,
+            email: c.email,
+          };
+        } else {
+          return {
+            reply: `No encontré a **"${clientHint}"** en tu agenda. Pasame su **CUIT** (así lo busco en el padrón de ARCA) o decime si va a **Consumidor Final**.`,
+            toolEvents,
+            mode: "demo-local",
+          };
+        }
+      }
+    }
+
+    const faltantes: string[] = [];
+    if (!receptor) faltantes.push("el **cliente** (nombre de tu agenda, CUIT o Consumidor Final)");
+    if (!amountInfo) faltantes.push("el **monto**");
+    if (!concept) faltantes.push("el **concepto** (ej. *consultoría de noviembre*)");
+
+    if (faltantes.length > 0 || !receptor || !amountInfo || !concept) {
+      return {
+        reply: `Para armar el borrador me falta ${faltantes.join(" y ")}. Decime eso y te muestro la vista previa.`,
+        toolEvents,
+        mode: "demo-local",
+      };
+    }
+
+    const esProducto = /\b(venta\s+de|producto|productos|mercader[ií]a|equipo|notebook|insumos?)\b/i.test(
+      recentUserText,
+    );
+    const concepto = esProducto ? CONCEPTO.PRODUCTOS : CONCEPTO.SERVICIOS;
+
+    const draftRes = (await tools.prepararFactura.execute(
+      {
+        receptorNombre: receptor.nombre,
+        receptorClienteId: receptor.clienteId,
+        receptorDocTipo: receptor.docTipo,
+        receptorDocNro: receptor.docNro,
+        receptorCondicionIvaId: receptor.condicionIvaId,
+        receptorEmail: receptor.email,
+        concepto,
+        fechaServicioDesde: monthRange?.desde,
+        fechaServicioHasta: monthRange?.hasta,
+        moneda: amountInfo.moneda,
+        cotizacion: amountInfo.moneda === MONEDA.DOLARES ? 1150 : 1,
+        preciosIncluyenIva: true,
+        items: [
+          {
+            descripcion: concept,
+            cantidad: 1,
+            precioUnitario: amountInfo.amount,
+            alicuotaIvaId: 5,
+          },
+        ],
+      },
+      execOpts,
+    )) as {
+      ok: boolean;
+      error?: string;
+      letra?: string;
+      impTotal?: number;
+      fechaServicioDesde?: string;
+      fechaServicioHasta?: string;
+    };
+
+    if (!draftRes.ok) {
+      return {
+        reply: `No pude preparar el borrador por una regla de ARCA:\n\n> ${draftRes.error}\n\nCorregime ese dato y lo vuelvo a armar.`,
+        toolEvents,
+        mode: "demo-local",
+      };
+    }
+
+    const periodoNota =
+      concepto === CONCEPTO.SERVICIOS && monthRange
+        ? ` (período de servicio: ${monthRange.label})`
+        : concepto === CONCEPTO.SERVICIOS
+          ? " (período de servicio: mes en curso)"
+          : "";
+
+    return {
+      reply:
+        `Armé el borrador de **Factura ${draftRes.letra}** para **${receptor.nombre}** por **${formatMoneyAr(draftRes.impTotal ?? amountInfo.amount, amountInfo.moneda)}** en concepto de *${concept}*${periodoNota}.\n\n` +
+        `Revisá la vista previa de abajo y tocá **Confirmar y emitir en ARCA** cuando esté todo bien.`,
+      draftCreated: getDraftCreated(),
+      toolEvents,
+      mode: "demo-local",
+    };
+  }
+
+  return {
+    reply:
+      "Decime a quién querés facturarle, cuánto y por qué concepto. Por ejemplo:\n\n" +
+      "• *\"Facturale a Juan Pérez 85.000 por consultoría de noviembre\"*\n" +
+      "• *\"¿Cuánto facturé este mes y cómo vengo con el monotributo?\"*\n" +
+      "• *\"Anulá la factura 124\"*",
+    toolEvents,
+    mode: "demo-local",
+  };
+}

@@ -1,0 +1,389 @@
+import {
+  ALICUOTA_IVA,
+  CONCEPTO,
+  CONDICION_IVA_RECEPTOR,
+  DOC_TIPO,
+  MONEDA,
+  isValidCuit,
+  normalizeCuit,
+} from "@facturai/arca";
+import { armarSolicitudCae, InvoicingRuleError } from "@facturai/invoicing";
+import { tool } from "ai";
+import { z } from "zod";
+import type { AgentStore, ComprobanteRecord, ToolEvent } from "./types";
+
+function todayArgentinaYyyymmdd(now: Date = new Date()): string {
+  const ar = new Date(now.getTime() - 3 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${ar.getUTCFullYear()}${pad(ar.getUTCMonth() + 1)}${pad(ar.getUTCDate())}`;
+}
+
+function defaultMonthRange(now: Date = new Date()): { desde: string; hasta: string } {
+  const ar = new Date(now.getTime() - 3 * 60 * 60 * 1000);
+  const year = ar.getUTCFullYear();
+  const month = ar.getUTCMonth();
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    desde: `${year}${pad(month + 1)}01`,
+    hasta: `${year}${pad(month + 1)}${pad(lastDay)}`,
+  };
+}
+
+export interface ToolsCallbacks {
+  onToolEvent?: (ev: ToolEvent) => void;
+  onDraftCreated?: (draft: ComprobanteRecord) => void;
+}
+
+/**
+ * Construye el conjunto de herramientas seguras del agente.
+ * Por diseño NO existe ninguna tool que emita un comprobante en ARCA:
+ * el agente solo consulta datos y crea borradores validados.
+ */
+export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks = {}) {
+  const emitEvent = (toolName: string, summary: string, ok = true) => {
+    callbacks.onToolEvent?.({ tool: toolName, summary, ok });
+  };
+
+  return {
+    buscarCliente: tool({
+      description:
+        "Busca clientes guardados en la agenda del usuario por nombre, razón social, CUIT o email. Si texto está vacío devuelve todos.",
+      inputSchema: z.object({
+        texto: z.string().default("").describe("Texto a buscar (nombre, apellido o CUIT)"),
+      }),
+      execute: async ({ texto }) => {
+        const clientes = await store.buscarClientes(texto);
+        emitEvent("buscarCliente", `Búsqueda "${texto || "*"}" (${clientes.length} resultados)`);
+        return {
+          cantidad: clientes.length,
+          clientes,
+        };
+      },
+    }),
+
+    consultarCuit: tool({
+      description:
+        "Consulta un CUIT argentino en el padrón de ARCA (Constancia de Inscripción) para obtener razón social/nombre, condición frente al IVA y domicilio fiscal.",
+      inputSchema: z.object({
+        cuit: z.string().describe("CUIT de 11 dígitos, con o sin guiones"),
+      }),
+      execute: async ({ cuit }) => {
+        const clean = normalizeCuit(cuit);
+        if (!isValidCuit(clean)) {
+          emitEvent("consultarCuit", `CUIT inválido: ${cuit}`, false);
+          return { ok: false, error: `El CUIT "${cuit}" no es válido (dígito verificador incorrecto).` };
+        }
+        try {
+          const persona = await store.consultarCuitPadron(clean);
+          emitEvent("consultarCuit", `Padrón consultado: ${persona.nombreCompleto}`);
+          return { ok: true, persona };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          emitEvent("consultarCuit", `Error consultando CUIT ${clean}`, false);
+          return { ok: false, error: msg };
+        }
+      },
+    }),
+
+    guardarCliente: tool({
+      description: "Guarda un nuevo cliente en la agenda del usuario para reutilizarlo en futuras facturas.",
+      inputSchema: z.object({
+        nombre: z.string().min(1),
+        docTipo: z.nativeEnum(DOC_TIPO).default(DOC_TIPO.CUIT),
+        docNro: z.string().default("0"),
+        condicionIvaId: z.nativeEnum(CONDICION_IVA_RECEPTOR).default(CONDICION_IVA_RECEPTOR.CONSUMIDOR_FINAL),
+        email: z.string().email().optional(),
+        domicilio: z.string().optional(),
+      }),
+      execute: async (input) => {
+        const cliente = await store.guardarCliente(input);
+        emitEvent("guardarCliente", `Cliente guardado: ${cliente.nombre}`);
+        return { ok: true, cliente };
+      },
+    }),
+
+    prepararFactura: tool({
+      description:
+        "Valida todas las reglas fiscales (tipo A/B/C/M, RG 5616, fechas, IVA) y crea un BORRADOR de factura para que el usuario revise y confirme con botón. NO emite en ARCA.",
+      inputSchema: z.object({
+        receptorNombre: z.string().min(1).describe("Nombre o razón social del cliente"),
+        receptorClienteId: z.string().optional().describe("ID del cliente en la agenda, si existe"),
+        receptorDocTipo: z
+          .nativeEnum(DOC_TIPO)
+          .default(DOC_TIPO.SIN_IDENTIFICAR)
+          .describe("80=CUIT, 96=DNI, 99=Consumidor Final sin identificar"),
+        receptorDocNro: z.string().default("0").describe("Número de documento sin guiones, o 0"),
+        receptorCondicionIvaId: z
+          .nativeEnum(CONDICION_IVA_RECEPTOR)
+          .default(CONDICION_IVA_RECEPTOR.CONSUMIDOR_FINAL)
+          .describe("1=RI, 4=Exento, 5=Consumidor Final, 6=Monotributo, 13=Monotributo Social"),
+        receptorEmail: z.string().email().optional(),
+        concepto: z
+          .nativeEnum(CONCEPTO)
+          .default(CONCEPTO.SERVICIOS)
+          .describe("1=Productos, 2=Servicios, 3=Productos y Servicios"),
+        fechaServicioDesde: z.string().regex(/^\d{8}$/).optional().describe("YYYYMMDD"),
+        fechaServicioHasta: z.string().regex(/^\d{8}$/).optional().describe("YYYYMMDD"),
+        fechaVtoPago: z.string().regex(/^\d{8}$/).optional().describe("YYYYMMDD"),
+        moneda: z.string().default(MONEDA.PESOS).describe("PES o DOL"),
+        cotizacion: z.number().positive().default(1),
+        preciosIncluyenIva: z.boolean().default(true),
+        items: z
+          .array(
+            z.object({
+              descripcion: z.string().min(1),
+              cantidad: z.number().positive().default(1),
+              precioUnitario: z.number().positive(),
+              alicuotaIvaId: z.nativeEnum(ALICUOTA_IVA).default(ALICUOTA_IVA.VEINTIUNO),
+            }),
+          )
+          .min(1),
+      }),
+      execute: async (input) => {
+        const emisor = await store.getEmisor();
+        const hoy = todayArgentinaYyyymmdd();
+        const range = defaultMonthRange();
+        const esServicio =
+          input.concepto === CONCEPTO.SERVICIOS ||
+          input.concepto === CONCEPTO.PRODUCTOS_Y_SERVICIOS;
+
+        const fechaServicioDesde = esServicio ? (input.fechaServicioDesde ?? range.desde) : undefined;
+        const fechaServicioHasta = esServicio ? (input.fechaServicioHasta ?? range.hasta) : undefined;
+        const fechaVtoPago = esServicio ? (input.fechaVtoPago ?? hoy) : undefined;
+
+        try {
+          // Validación determinística con @facturai/invoicing (nunca delegada al LLM)
+          const preparada = armarSolicitudCae(
+            {
+              emisor: {
+                cuit: emisor.cuit,
+                condicionIva: emisor.condicionIva,
+                ptoVta: emisor.ptoVta,
+              },
+              receptor: {
+                nombre: input.receptorNombre,
+                docTipo: input.receptorDocTipo,
+                docNro: input.receptorDocNro,
+                condicionIvaId: input.receptorCondicionIvaId,
+                email: input.receptorEmail,
+              },
+              clase: "factura",
+              concepto: input.concepto,
+              fechaEmision: hoy,
+              fechaServicioDesde,
+              fechaServicioHasta,
+              fechaVtoPago,
+              moneda: input.moneda,
+              cotizacion: input.cotizacion,
+              preciosIncluyenIva: input.preciosIncluyenIva,
+              items: input.items,
+            },
+            1,
+          );
+
+          const draft = await store.crearBorrador({
+            estado: "borrador",
+            clase: "factura",
+            letra: preparada.letra,
+            cbteTipo: preparada.cbteTipo,
+            ptoVta: emisor.ptoVta,
+            concepto: input.concepto,
+            fechaEmision: hoy,
+            fechaServicioDesde,
+            fechaServicioHasta,
+            fechaVtoPago,
+            moneda: input.moneda,
+            cotizacion: input.cotizacion,
+            preciosIncluyenIva: input.preciosIncluyenIva,
+            receptor: {
+              clienteId: input.receptorClienteId,
+              nombre: input.receptorNombre,
+              docTipo: input.receptorDocTipo,
+              docNro: input.receptorDocNro,
+              condicionIvaId: input.receptorCondicionIvaId,
+              email: input.receptorEmail,
+            },
+            items: preparada.borrador.items,
+            impNeto: preparada.resumen.impNeto,
+            impIVA: preparada.resumen.impIVA,
+            impTotal: preparada.resumen.impTotal,
+          });
+
+          callbacks.onDraftCreated?.(draft);
+          emitEvent(
+            "prepararFactura",
+            `Borrador Factura ${draft.letra} a ${draft.receptor.nombre} por $${draft.impTotal.toLocaleString("es-AR")}`,
+          );
+
+          return {
+            ok: true,
+            borradorId: draft.id,
+            letra: draft.letra,
+            cbteTipo: draft.cbteTipo,
+            ptoVta: draft.ptoVta,
+            impNeto: draft.impNeto,
+            impIVA: draft.impIVA,
+            impTotal: draft.impTotal,
+            fechaServicioDesde: draft.fechaServicioDesde,
+            fechaServicioHasta: draft.fechaServicioHasta,
+            nota: "Borrador listo. El usuario debe confirmar con el botón en pantalla para emitir en ARCA.",
+          };
+        } catch (err) {
+          const message =
+            err instanceof InvoicingRuleError || err instanceof Error
+              ? err.message
+              : "Error validando los datos del comprobante.";
+          emitEvent("prepararFactura", `Validación rechazada: ${message}`, false);
+          return { ok: false, error: message };
+        }
+      },
+    }),
+
+    prepararNotaCredito: tool({
+      description:
+        "Crea un BORRADOR de Nota de Crédito para anular total o parcialmente una factura ya emitida. NO emite en ARCA.",
+      inputSchema: z.object({
+        facturaNumero: z
+          .number()
+          .int()
+          .positive()
+          .describe("Número del comprobante emitido a anular (ej. 124)"),
+        ptoVta: z.number().int().positive().optional(),
+        motivo: z.string().default("Anulación de comprobante"),
+      }),
+      execute: async ({ facturaNumero, ptoVta, motivo }) => {
+        const original = await store.buscarComprobantePorNumero(facturaNumero, ptoVta);
+        if (!original || original.estado !== "emitido" || !original.cbteNro) {
+          emitEvent("prepararNotaCredito", `No se encontró factura emitida #${facturaNumero}`, false);
+          return {
+            ok: false,
+            error: `No encontré una factura emitida con número ${facturaNumero}.`,
+          };
+        }
+
+        const emisor = await store.getEmisor();
+        const hoy = todayArgentinaYyyymmdd();
+        const cbteAsoc = {
+          tipo: original.cbteTipo,
+          ptoVta: original.ptoVta,
+          nro: original.cbteNro,
+          cuit: emisor.cuit,
+          cbteFch: original.fechaEmision,
+        };
+
+        const preparada = armarSolicitudCae(
+          {
+            emisor: {
+              cuit: emisor.cuit,
+              condicionIva: emisor.condicionIva,
+              ptoVta: original.ptoVta,
+            },
+            receptor: original.receptor,
+            clase: "nota_credito",
+            concepto: original.concepto,
+            fechaEmision: hoy,
+            fechaServicioDesde: original.fechaServicioDesde,
+            fechaServicioHasta: original.fechaServicioHasta,
+            fechaVtoPago: original.fechaVtoPago ? hoy : undefined,
+            moneda: original.moneda,
+            cotizacion: original.cotizacion,
+            preciosIncluyenIva: original.preciosIncluyenIva,
+            items: original.items.map((it) => ({
+              ...it,
+              descripcion: `Anulación: ${it.descripcion}`,
+            })),
+            comprobantesAsociados: [cbteAsoc],
+          },
+          1,
+        );
+
+        const draft = await store.crearBorrador({
+          estado: "borrador",
+          clase: "nota_credito",
+          letra: preparada.letra,
+          cbteTipo: preparada.cbteTipo,
+          ptoVta: original.ptoVta,
+          concepto: original.concepto,
+          fechaEmision: hoy,
+          fechaServicioDesde: original.fechaServicioDesde,
+          fechaServicioHasta: original.fechaServicioHasta,
+          fechaVtoPago: original.fechaVtoPago ? hoy : undefined,
+          moneda: original.moneda,
+          cotizacion: original.cotizacion,
+          preciosIncluyenIva: original.preciosIncluyenIva,
+          receptor: original.receptor,
+          items: preparada.borrador.items,
+          impNeto: preparada.resumen.impNeto,
+          impIVA: preparada.resumen.impIVA,
+          impTotal: preparada.resumen.impTotal,
+          comprobantesAsociados: [cbteAsoc],
+          motivo,
+        });
+
+        callbacks.onDraftCreated?.(draft);
+        emitEvent(
+          "prepararNotaCredito",
+          `Borrador NC ${draft.letra} asociada a ${String(original.ptoVta).padStart(4, "0")}-${String(original.cbteNro).padStart(8, "0")}`,
+        );
+
+        return {
+          ok: true,
+          borradorId: draft.id,
+          letra: draft.letra,
+          comprobanteOriginal: `${String(original.ptoVta).padStart(4, "0")}-${String(original.cbteNro).padStart(8, "0")}`,
+          impTotal: draft.impTotal,
+          nota: "Borrador de Nota de Crédito listo para que el usuario confirme con el botón.",
+        };
+      },
+    }),
+
+    listarComprobantes: tool({
+      description: "Lista los últimos comprobantes emitidos o borradores del usuario.",
+      inputSchema: z.object({
+        estado: z.enum(["borrador", "emitido", "cancelado", "rechazado"]).optional(),
+        limite: z.number().int().min(1).max(20).default(8),
+      }),
+      execute: async ({ estado, limite }) => {
+        const lista = await store.listarComprobantes({ estado, limite });
+        emitEvent("listarComprobantes", `${lista.length} comprobantes encontrados`);
+        return {
+          cantidad: lista.length,
+          comprobantes: lista.map((c) => ({
+            id: c.id,
+            estado: c.estado,
+            tipo: `${c.clase === "nota_credito" ? "Nota de Crédito" : "Factura"} ${c.letra}`,
+            numero:
+              c.cbteNro !== undefined
+                ? `${String(c.ptoVta).padStart(4, "0")}-${String(c.cbteNro).padStart(8, "0")}`
+                : "Borrador",
+            fecha: c.fechaEmision,
+            cliente: c.receptor.nombre,
+            total: c.impTotal,
+            cae: c.cae,
+          })),
+        };
+      },
+    }),
+
+    resumenFacturacion: tool({
+      description:
+        "Devuelve el resumen de facturación de un período y el porcentaje utilizado del tope anual del monotributo.",
+      inputSchema: z.object({
+        periodo: z
+          .enum(["mes_actual", "mes_anterior", "trimestre", "anio"])
+          .default("mes_actual"),
+      }),
+      execute: async ({ periodo }) => {
+        const resumen = await store.resumenFacturacion(periodo);
+        emitEvent(
+          "resumenFacturacion",
+          `Resumen ${periodo}: $${resumen.totalNetoPeriodo.toLocaleString("es-AR")}`,
+        );
+        return resumen;
+      },
+    }),
+  };
+}
+
+export type FacturaiTools = ReturnType<typeof createFacturaiTools>;

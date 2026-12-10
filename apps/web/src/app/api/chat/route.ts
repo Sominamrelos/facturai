@@ -1,0 +1,39 @@
+import { runFacturaiAgent } from "@facturai/agent";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getWorkspaceStore } from "@/lib/store";
+
+const ChatRequestSchema = z.object({
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().min(1),
+      }),
+    )
+    .min(1),
+});
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json();
+    const parsed = ChatRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Formato de mensajes inválido.", details: parsed.error.flatten() },
+        { status: 400 },
+      );
+    }
+
+    const store = getWorkspaceStore();
+    const result = await runFacturaiAgent({
+      store,
+      messages: parsed.data.messages,
+    });
+
+    return NextResponse.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Error inesperado en el agente.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

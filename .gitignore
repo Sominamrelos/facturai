@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+# Certificados y claves: NUNCA al repositorio
+*.key
+*.pem
+*.crt
+*.csr
+*.p12
+.arca-cache/
+.next/
+.data/
+*.tsbuildinfo
+next-env.d.ts
