@@ -68,6 +68,7 @@ export async function seedDemoAccount(db: FacturaiDb): Promise<{ emisorId: strin
       topeAnualMonotributo: 22_934_610,
       domicilio: "Av. Santa Fe 2450, CABA",
       inicioActividades: "01/03/2022",
+      whatsappPhone: "5491155550101",
       delegacionOk: true,
     })
     .returning();

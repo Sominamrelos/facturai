@@ -94,6 +94,49 @@ export interface TenantRepositoryOptions {
  * Repositorio multi-tenant en PostgreSQL/Drizzle estrictamente acotado a un `emisorId`.
  * Implementa `AgentStore` para que el agente conversacional opere directo contra Postgres.
  */
+/**
+ * Normaliza números argentinos de WhatsApp a formato E.164 sin "+" (ej. `5491155550101`).
+ * Meta Cloud API suele enviar `549<codArea><numero>` para celulares argentinos, mientras los
+ * usuarios a veces escriben `+54 11 ...`, `011 ...` o `11 ...`.
+ */
+export function normalizeWhatsAppPhone(raw: string): string {
+  let digits = raw.replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (digits.startsWith("0")) digits = digits.slice(1);
+
+  // Si ya viene con 54 pero sin el 9 móvil y tiene 12 dígitos (54 + 10 dígitos), agregamos 9
+  if (digits.startsWith("54") && !digits.startsWith("549") && digits.length === 12) {
+    return `549${digits.slice(2)}`;
+  }
+  // Si viene solo código de área + número argentino (10 dígitos, ej. 1155550101)
+  if (digits.length === 10) {
+    return `549${digits}`;
+  }
+  return digits;
+}
+
+export async function findEmisorIdByWhatsAppPhone(
+  db: FacturaiDb,
+  rawPhone: string,
+): Promise<string | null> {
+  const normalized = normalizeWhatsAppPhone(rawPhone);
+  if (!normalized) return null;
+
+  const candidates = [normalized];
+  if (normalized.startsWith("549")) {
+    candidates.push(`54${normalized.slice(3)}`);
+  }
+
+  const [row] = await db
+    .select({ id: emisores.id })
+    .from(emisores)
+    .where(inArray(emisores.whatsappPhone, candidates))
+    .limit(1);
+
+  return row?.id ?? null;
+}
+
 export class TenantFacturaiRepository implements AgentStore {
   private readonly db: FacturaiDb;
   readonly emisorId: string;
@@ -130,7 +173,22 @@ export class TenantFacturaiRepository implements AgentStore {
       topeAnualMonotributo: row.topeAnualMonotributo ?? undefined,
       domicilio: row.domicilio ?? undefined,
       inicioActividades: row.inicioActividades ?? undefined,
+      whatsappPhone: row.whatsappPhone ?? undefined,
     };
+  }
+
+  async setWhatsAppPhone(rawPhone: string | null): Promise<string | null> {
+    const normalized = rawPhone ? normalizeWhatsAppPhone(rawPhone) : null;
+    if (rawPhone && (!normalized || normalized.length < 10)) {
+      throw new Error("Ingresá un número de WhatsApp válido (ej. +54 9 11 5555-0101).");
+    }
+
+    await this.db
+      .update(emisores)
+      .set({ whatsappPhone: normalized })
+      .where(eq(emisores.id, this.emisorId));
+
+    return normalized;
   }
 
   async buscarClientes(query: string): Promise<ClienteRecord[]> {

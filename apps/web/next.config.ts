@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
     "@facturai/agent",
     "@facturai/pdf",
     "@facturai/db",
+    "@facturai/whatsapp",
   ],
   serverExternalPackages: ["pdfkit", "node-forge", "@electric-sql/pglite", "pg"],
 };

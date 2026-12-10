@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit && pnpm --filter @facturai/web typecheck",
     "arca:estado": "pnpm --filter @facturai/arca estado",
-    "arca:emitir-prueba": "pnpm --filter @facturai/arca emitir-prueba"
+    "arca:emitir-prueba": "pnpm --filter @facturai/arca emitir-prueba",
+    "arca:generar-csr": "pnpm --filter @facturai/arca generar-csr"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

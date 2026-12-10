@@ -10,7 +10,8 @@
   },
   "scripts": {
     "estado": "tsx scripts/estado.ts",
-    "emitir-prueba": "tsx scripts/emitir-prueba.ts"
+    "emitir-prueba": "tsx scripts/emitir-prueba.ts",
+    "generar-csr": "tsx scripts/generar-csr.ts"
   },
   "dependencies": {
     "fast-xml-parser": "^5.0.0",

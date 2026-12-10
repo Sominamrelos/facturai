@@ -17,19 +17,22 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Smartphone,
   Users,
   Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ComprobanteSheet } from "./ComprobanteSheet";
+import { WhatsAppPanel } from "./WhatsAppPanel";
 
-type TabId = "chat" | "comprobantes" | "clientes" | "arca";
+type TabId = "chat" | "whatsapp" | "comprobantes" | "clientes" | "arca";
 
 interface RuntimeInfo {
   arcaMode: "arca-homologacion" | "arca-produccion" | "sandbox-demo";
   llmConfigured: boolean;
   llmProvider: string;
   dbDriver: "postgres" | "pglite";
+  whatsappConfigured: boolean;
 }
 
 interface WorkspaceData {
@@ -340,6 +343,11 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
       title: "Facturar por chat",
       subtitle: "Escribí en lenguaje natural. Siempre revisás y confirmás antes de emitir en ARCA.",
     },
+    whatsapp: {
+      title: "WhatsApp (Meta Cloud API)",
+      subtitle:
+        "Facturá desde WhatsApp con botones interactivos de confirmación (sin LLM) y envío automático del PDF con QR.",
+    },
     comprobantes: {
       title: "Comprobantes",
       subtitle: `Historial de emisiones y borradores del punto de venta ${pad(workspace.emisor.ptoVta, 4)}.`,
@@ -382,6 +390,19 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
               <span className="nav-item-left">
                 <MessageSquare size={16} />
                 Facturar
+              </span>
+            </button>
+
+            <button
+              id="nav-whatsapp"
+              type="button"
+              className="nav-item"
+              data-active={tab === "whatsapp"}
+              onClick={() => setTab("whatsapp")}
+            >
+              <span className="nav-item-left">
+                <Smartphone size={16} />
+                WhatsApp
               </span>
             </button>
 
@@ -601,6 +622,14 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
               </div>
             </div>
           </section>
+        )}
+
+        {tab === "whatsapp" && (
+          <WhatsAppPanel
+            currentPhone={workspace.emisor.whatsappPhone}
+            whatsappConfigured={workspace.runtime.whatsappConfigured}
+            onWorkspaceChanged={refreshWorkspace}
+          />
         )}
 
         {tab === "comprobantes" && (

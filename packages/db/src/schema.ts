@@ -51,6 +51,7 @@ export const emisores = pgTable(
     topeAnualMonotributo: doublePrecision("tope_anual_monotributo"),
     domicilio: text("domicilio"),
     inicioActividades: text("inicio_actividades"),
+    whatsappPhone: text("whatsapp_phone").unique(),
     delegacionOk: boolean("delegacion_ok").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
