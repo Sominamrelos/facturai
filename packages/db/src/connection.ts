@@ -48,9 +48,12 @@ CREATE TABLE IF NOT EXISTS emisores (
   tope_anual_monotributo double precision,
   domicilio text,
   inicio_actividades text,
+  whatsapp_phone text UNIQUE,
   delegacion_ok boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE emisores ADD COLUMN IF NOT EXISTS whatsapp_phone text;
+CREATE UNIQUE INDEX IF NOT EXISTS emisores_whatsapp_phone_unique ON emisores(whatsapp_phone) WHERE whatsapp_phone IS NOT NULL;
 CREATE INDEX IF NOT EXISTS emisores_usuario_idx ON emisores(usuario_id);
 
 CREATE TABLE IF NOT EXISTS clientes (

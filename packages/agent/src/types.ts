@@ -26,6 +26,7 @@ export interface EmisorProfile {
   domicilio?: string;
   ingresosBrutos?: string;
   inicioActividades?: string;
+  whatsappPhone?: string;
 }
 
 export interface ClienteRecord {

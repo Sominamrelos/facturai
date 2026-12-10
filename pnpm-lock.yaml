@@ -205,6 +205,9 @@ importers:
       '@facturai/pdf':
         specifier: workspace:*
         version: link:../../packages/pdf
+      '@facturai/whatsapp':
+        specifier: workspace:*
+        version: link:../../packages/whatsapp
       lucide-react:
         specifier: ^0.475.0
         version: 0.475.0(react@19.3.1)
@@ -335,6 +338,21 @@ importers:
       '@types/qrcode':
         specifier: ^1.5.5
         version: 1.5.6
+
+  packages/whatsapp:
+    dependencies:
+      '@facturai/agent':
+        specifier: workspace:*
+        version: link:../agent
+      '@facturai/arca':
+        specifier: workspace:*
+        version: link:../arca
+      '@facturai/db':
+        specifier: workspace:*
+        version: link:../db
+      '@facturai/pdf':
+        specifier: workspace:*
+        version: link:../pdf
 
 packages:
 

@@ -77,6 +77,7 @@ export interface RuntimeInfo {
   llmConfigured: boolean;
   llmProvider: string;
   dbDriver: "postgres" | "pglite";
+  whatsappConfigured: boolean;
 }
 
 export async function getRuntimeInfo(): Promise<RuntimeInfo> {
@@ -93,13 +94,18 @@ export async function getRuntimeInfo(): Promise<RuntimeInfo> {
       ? "OpenAI"
       : process.env.ANTHROPIC_API_KEY
         ? "Claude"
-        : "Demo local";
+        : process.env.GROQ_API_KEY
+          ? "Meta Llama (Groq)"
+          : "Demo local";
 
   return {
     arcaMode,
     llmConfigured: llmProvider !== "Demo local",
     llmProvider,
     dbDriver: handle.driver,
+    whatsappConfigured: Boolean(
+      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID,
+    ),
   };
 }
 

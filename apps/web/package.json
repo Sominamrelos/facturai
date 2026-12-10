@@ -15,6 +15,7 @@
     "@facturai/db": "workspace:*",
     "@facturai/invoicing": "workspace:*",
     "@facturai/pdf": "workspace:*",
+    "@facturai/whatsapp": "workspace:*",
     "lucide-react": "^0.475.0",
     "next": "^16.5.1",
     "qrcode": "^1.5.4",

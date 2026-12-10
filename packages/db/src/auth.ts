@@ -97,6 +97,7 @@ function mapEmisorRow(row: typeof emisores.$inferSelect): EmisorProfile {
     topeAnualMonotributo: row.topeAnualMonotributo ?? undefined,
     domicilio: row.domicilio ?? undefined,
     inicioActividades: row.inicioActividades ?? undefined,
+    whatsappPhone: row.whatsappPhone ?? undefined,
   };
 }
 

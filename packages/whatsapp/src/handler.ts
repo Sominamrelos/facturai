@@ -1,0 +1,218 @@
+import { runFacturaiAgent, type ComprobanteRecord } from "@facturai/agent";
+import { formatCuit, type ArcaClient } from "@facturai/arca";
+import {
+  findEmisorIdByWhatsAppPhone,
+  TenantFacturaiRepository,
+  type FacturaiDb,
+} from "@facturai/db";
+import { generarFacturaPdf, labelCondicionIva } from "@facturai/pdf";
+import type { WhatsAppInboundEvent, WhatsAppSender } from "./types";
+
+function pad(n: number, len: number): string {
+  return String(n).padStart(len, "0");
+}
+
+function formatDateAr(raw?: string): string {
+  if (!raw) return "—";
+  const d = raw.replace(/[^0-9]/g, "");
+  return d.length === 8 ? `${d.slice(6, 8)}/${d.slice(4, 6)}/${d.slice(0, 4)}` : raw;
+}
+
+function formatMoney(amount: number, moneda: string): string {
+  const prefix = moneda === "DOL" ? "USD " : "$ ";
+  return (
+    prefix +
+    amount.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  );
+}
+
+function formatDraftPreviewBody(draft: ComprobanteRecord): string {
+  const docLabel =
+    draft.clase === "nota_credito"
+      ? `Nota de Crédito ${draft.letra}`
+      : draft.clase === "nota_debito"
+        ? `Nota de Débito ${draft.letra}`
+        : `Factura ${draft.letra}`;
+
+  const receptorDoc =
+    draft.receptor.docTipo === 80 && draft.receptor.docNro.length === 11
+      ? `CUIT ${formatCuit(draft.receptor.docNro)}`
+      : draft.receptor.docTipo === 96
+        ? `DNI ${draft.receptor.docNro}`
+        : "Consumidor Final s/identificar";
+
+  const lines = [
+    `*${docLabel}* · PV ${pad(draft.ptoVta, 4)} (Cód. ${pad(draft.cbteTipo, 3)})`,
+    `• Cliente: *${draft.receptor.nombre}* (${receptorDoc})`,
+    `• Cond. IVA (RG 5616): ${labelCondicionIva(draft.receptor.condicionIvaId)}`,
+    `• Concepto: ${draft.items.map((i) => i.descripcion).join(", ")}`,
+  ];
+
+  if (draft.fechaServicioDesde && draft.fechaServicioHasta) {
+    lines.push(
+      `• Período: ${formatDateAr(draft.fechaServicioDesde)} al ${formatDateAr(draft.fechaServicioHasta)}`,
+    );
+  }
+
+  lines.push(`• *Total: ${formatMoney(draft.impTotal, draft.moneda)}*`);
+  return lines.join("\n");
+}
+
+export interface HandleWhatsAppEventOptions {
+  event: WhatsAppInboundEvent;
+  db: FacturaiDb;
+  sender: WhatsAppSender;
+  /** Emisor explícito opcional (usado por el simulador web autenticado) */
+  emisorIdOverride?: string;
+  arcaClient?: ArcaClient | null;
+  isProduction?: boolean;
+}
+
+/**
+ * Procesa un evento entrante de WhatsApp manteniendo la regla central de seguridad:
+ * - Mensajes de texto → pasan por `runFacturaiAgent` (que SOLO crea borradores) y devuelven
+ *   botones interactivos nativos de WhatsApp (`Confirmar y emitir` / `Descartar`).
+ * - Taps en botones (`confirm:<id>` / `cancel:<id>`) → ejecutan directamente contra el repositorio
+ *   PostgreSQL y ARCA SIN volver a pasar por el LLM, y envían el PDF oficial con QR.
+ */
+export async function handleWhatsAppEvent(options: HandleWhatsAppEventOptions): Promise<{
+  handled: boolean;
+  action: "unlinked_phone" | "agent_reply" | "draft_buttons" | "confirmed_and_emitted" | "cancelled" | "unknown_button";
+  comprobanteId?: string;
+}> {
+  const { event, db, sender, arcaClient, isProduction = false } = options;
+
+  const emisorId =
+    options.emisorIdOverride ?? (await findEmisorIdByWhatsAppPhone(db, event.from));
+
+  if (!emisorId) {
+    await sender.sendText(
+      event.from,
+      "Hola 👋 Tu número todavía no está vinculado a ninguna cuenta de *FacturAI*.\n\n" +
+        "Ingresá a la web, abrí la pestaña *WhatsApp* y vinculá este número para empezar a facturar por acá.",
+    );
+    return { handled: true, action: "unlinked_phone" };
+  }
+
+  const repo = new TenantFacturaiRepository({ db, emisorId, arcaClient });
+
+  // 1. Respuesta a botón interactivo (NO pasa por el LLM)
+  if (event.kind === "button_reply") {
+    if (event.buttonId.startsWith("confirm:")) {
+      const draftId = event.buttonId.slice("confirm:".length);
+      try {
+        const [{ comprobante }, emisor] = await Promise.all([
+          repo.confirmarYEmitir(draftId),
+          repo.getEmisor(),
+        ]);
+
+        const pv = pad(comprobante.ptoVta, 4);
+        const nro = pad(comprobante.cbteNro ?? 0, 8);
+        const titulo =
+          comprobante.clase === "nota_credito"
+            ? "Nota de Crédito"
+            : comprobante.clase === "nota_debito"
+              ? "Nota de Débito"
+              : "Factura";
+
+        const pdfBuffer = await generarFacturaPdf({
+          letra: comprobante.letra,
+          cbteTipo: comprobante.cbteTipo,
+          tituloDocumento: titulo,
+          ptoVta: comprobante.ptoVta,
+          cbteNro: comprobante.cbteNro ?? 0,
+          fechaEmision: comprobante.fechaEmision,
+          fechaServicioDesde: comprobante.fechaServicioDesde,
+          fechaServicioHasta: comprobante.fechaServicioHasta,
+          fechaVtoPago: comprobante.fechaVtoPago,
+          emisor: {
+            razonSocial: emisor.razonSocial,
+            cuit: emisor.cuit,
+            condicionIvaLabel: emisor.condicionIvaLabel,
+            domicilio: emisor.domicilio,
+            inicioActividades: emisor.inicioActividades,
+          },
+          receptor: comprobante.receptor,
+          items: comprobante.items.map((it) => ({
+            descripcion: it.descripcion,
+            cantidad: it.cantidad,
+            precioUnitario: it.precioUnitario,
+            subtotal: Math.round(it.cantidad * it.precioUnitario * 100) / 100,
+          })),
+          impNeto: comprobante.impNeto,
+          impIVA: comprobante.impIVA,
+          impTotal: comprobante.impTotal,
+          moneda: comprobante.moneda,
+          cotizacion: comprobante.cotizacion,
+          cae: comprobante.cae ?? "",
+          caeFchVto: comprobante.caeFchVto ?? "",
+          qrUrl: comprobante.qrUrl,
+          comprobanteAsociado: comprobante.comprobantesAsociados?.[0],
+          esHomologacionODemo: !isProduction,
+        });
+
+        const filename = `${comprobante.clase}_${comprobante.letra}_${pv}-${nro}.pdf`;
+        await sender.sendPdfDocument({
+          to: event.from,
+          filename,
+          caption: `✅ ${titulo} ${comprobante.letra} ${pv}-${nro} · CAE ${comprobante.cae} (vto. ${formatDateAr(comprobante.caeFchVto)})`,
+          pdfBuffer,
+          comprobanteId: comprobante.id,
+        });
+
+        return {
+          handled: true,
+          action: "confirmed_and_emitted",
+          comprobanteId: comprobante.id,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Error desconocido emitiendo en ARCA.";
+        await sender.sendText(event.from, `❌ No se pudo emitir el comprobante: ${msg}`);
+        return { handled: true, action: "confirmed_and_emitted", comprobanteId: draftId };
+      }
+    }
+
+    if (event.buttonId.startsWith("cancel:")) {
+      const draftId = event.buttonId.slice("cancel:".length);
+      try {
+        await repo.cancelarBorrador(draftId);
+        await sender.sendText(event.from, "Borrador descartado. Cuando quieras armamos otro.");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "No se pudo descartar.";
+        await sender.sendText(event.from, msg);
+      }
+      return { handled: true, action: "cancelled", comprobanteId: draftId };
+    }
+
+    await sender.sendText(event.from, "No reconocí esa acción. Escribime qué necesitás facturar.");
+    return { handled: true, action: "unknown_button" };
+  }
+
+  // 2. Mensaje de texto libre → pasa por el agente (que nunca puede emitir)
+  const turn = await runFacturaiAgent({
+    store: repo,
+    messages: [{ role: "user", content: event.text }],
+  });
+
+  if (turn.draftCreated) {
+    await sender.sendInteractiveButtons({
+      to: event.from,
+      header: "Vista previa del comprobante",
+      body: formatDraftPreviewBody(turn.draftCreated),
+      footer: "Tu toque emite en ARCA (la IA no puede emitir)",
+      draftId: turn.draftCreated.id,
+      buttons: [
+        { id: `confirm:${turn.draftCreated.id}`, title: "Confirmar y emitir" },
+        { id: `cancel:${turn.draftCreated.id}`, title: "Descartar" },
+      ],
+    });
+    return {
+      handled: true,
+      action: "draft_buttons",
+      comprobanteId: turn.draftCreated.id,
+    };
+  }
+
+  await sender.sendText(event.from, turn.reply.replaceAll("**", "*"));
+  return { handled: true, action: "agent_reply" };
+}

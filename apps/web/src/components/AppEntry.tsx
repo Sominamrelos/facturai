@@ -22,6 +22,7 @@ export interface InitialSessionPayload {
     llmConfigured: boolean;
     llmProvider: string;
     dbDriver: "postgres" | "pglite";
+    whatsappConfigured: boolean;
   };
 }
 
