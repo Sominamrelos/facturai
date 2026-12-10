@@ -150,6 +150,10 @@ export async function ensureSchema(db: FacturaiDb): Promise<void> {
   }
 }
 
+export async function pingDb(db: FacturaiDb): Promise<void> {
+  await db.execute(sql`SELECT 1`);
+}
+
 export interface CreateDbOptions {
   /** URL de conexión PostgreSQL (Neon, Supabase, Docker). Si se omite, usa PGlite local. */
   databaseUrl?: string;
