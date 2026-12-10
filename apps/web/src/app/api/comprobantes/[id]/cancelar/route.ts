@@ -1,14 +1,18 @@
 import { NextResponse } from "next/server";
-import { getWorkspaceStore } from "@/lib/store";
+import { getAuthenticatedContext } from "@/lib/server";
 
 export async function POST(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
+    const ctx = await getAuthenticatedContext();
+    if (!ctx) {
+      return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+    }
+
     const { id } = await context.params;
-    const store = getWorkspaceStore();
-    const comprobante = await store.cancelarBorrador(id);
+    const comprobante = await ctx.repo.cancelarBorrador(id);
     return NextResponse.json({ comprobante });
   } catch (err) {
     const message = err instanceof Error ? err.message : "No se pudo cancelar el borrador.";

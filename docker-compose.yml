@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: facturai-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: facturai
+      POSTGRES_PASSWORD: facturai_dev_password
+      POSTGRES_DB: facturai
+    ports:
+      - "5432:5432"
+    volumes:
+      - facturai_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U facturai -d facturai"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  facturai_pgdata:

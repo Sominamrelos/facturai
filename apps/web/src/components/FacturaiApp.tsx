@@ -12,6 +12,7 @@ import {
   ArrowUp,
   FileDown,
   FileText,
+  LogOut,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -28,9 +29,16 @@ interface RuntimeInfo {
   arcaMode: "arca-homologacion" | "arca-produccion" | "sandbox-demo";
   llmConfigured: boolean;
   llmProvider: string;
+  dbDriver: "postgres" | "pglite";
 }
 
 interface WorkspaceData {
+  user: {
+    id: string;
+    email: string;
+    nombre: string;
+    plan: string;
+  };
   emisor: EmisorProfile;
   clientes: ClienteRecord[];
   comprobantes: ComprobanteRecord[];
@@ -450,7 +458,31 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
 
           <div className="runtime-meta">
             <span>Motor IA: {workspace.runtime.llmProvider}</span>
+            <span>
+              DB: {workspace.runtime.dbDriver === "postgres" ? "PostgreSQL" : "PostgreSQL local"}
+            </span>
             <span>Emisión: {envLabel}</span>
+          </div>
+
+          <div className="account-bar">
+            <div className="account-info">
+              <span className="account-email" title={workspace.user.email}>
+                {workspace.user.email}
+              </span>
+            </div>
+            <button
+              id="logout-btn"
+              type="button"
+              className="btn btn-ghost"
+              style={{ padding: "5px 8px", fontSize: 12 }}
+              onClick={async () => {
+                await fetch("/api/auth/logout", { method: "POST" });
+                window.location.reload();
+              }}
+            >
+              <LogOut size={13} />
+              Salir
+            </button>
           </div>
         </div>
       </aside>

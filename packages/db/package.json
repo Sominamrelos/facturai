@@ -1,0 +1,28 @@
+{
+  "name": "@facturai/db",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Esquema PostgreSQL con Drizzle ORM, repositorio multi-tenant, autenticación con sesiones firmadas y estado persistente de idempotencia.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@facturai/agent": "workspace:*",
+    "@facturai/arca": "workspace:*",
+    "@facturai/invoicing": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.10",
+    "drizzle-kit": "^0.31.11"
+  }
+}

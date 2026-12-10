@@ -1,21 +1,27 @@
-import { FacturaiApp } from "@/components/FacturaiApp";
-import { getWorkspaceStore } from "@/lib/store";
+import { AppEntry } from "@/components/AppEntry";
+import { getAuthenticatedContext, getRuntimeInfo } from "@/lib/server";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const store = getWorkspaceStore();
-  const [emisor, clientes, comprobantes, resumen, runtime] = await Promise.all([
-    store.getEmisor(),
-    store.buscarClientes(""),
-    store.listarComprobantes({ limite: 50 }),
-    store.resumenFacturacion("mes_actual"),
-    store.getRuntimeInfo(),
+  const [ctx, runtime] = await Promise.all([getAuthenticatedContext(), getRuntimeInfo()]);
+
+  if (!ctx) {
+    return <AppEntry initialSession={null} dbDriver={runtime.dbDriver} />;
+  }
+
+  const [emisor, clientes, comprobantes, resumen] = await Promise.all([
+    ctx.repo.getEmisor(),
+    ctx.repo.buscarClientes(""),
+    ctx.repo.listarComprobantes({ limite: 50 }),
+    ctx.repo.resumenFacturacion("mes_actual"),
   ]);
 
   return (
-    <FacturaiApp
-      initialData={{
+    <AppEntry
+      dbDriver={runtime.dbDriver}
+      initialSession={{
+        user: ctx.session.user,
         emisor,
         clientes,
         comprobantes,

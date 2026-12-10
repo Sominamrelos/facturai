@@ -12,6 +12,7 @@
   "dependencies": {
     "@facturai/agent": "workspace:*",
     "@facturai/arca": "workspace:*",
+    "@facturai/db": "workspace:*",
     "@facturai/invoicing": "workspace:*",
     "@facturai/pdf": "workspace:*",
     "lucide-react": "^0.475.0",
