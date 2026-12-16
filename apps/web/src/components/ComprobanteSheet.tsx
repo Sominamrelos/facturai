@@ -198,13 +198,38 @@ export function ComprobanteSheet({
           </tr>
         </thead>
         <tbody>
-          {comprobante.items.map((item, idx) => (
-            <tr key={`${item.descripcion}-${idx}`}>
-              <td>{item.descripcion}</td>
-              <td className="mono">{item.cantidad}</td>
-              <td className="mono">{formatMoney(item.cantidad * item.precioUnitario, comprobante.moneda)}</td>
-            </tr>
-          ))}
+          {comprobante.items.map((item, idx) => {
+            const sub =
+              Math.round(
+                item.cantidad * item.precioUnitario * (1 - (item.bonificacionPct ?? 0) / 100) * 100,
+              ) / 100;
+            const um = item.unidadMedida && item.unidadMedida !== "unidades" ? ` ${item.unidadMedida}` : "";
+            return (
+              <tr key={`${item.descripcion}-${idx}`}>
+                <td>
+                  {item.descripcion}
+                  {item.bonificacionPct ? ` (bonif. ${item.bonificacionPct}%)` : ""}
+                </td>
+                <td className="mono">
+                  {item.cantidad}
+                  {um}
+                </td>
+                <td className="mono">{formatMoney(sub, comprobante.moneda)}</td>
+              </tr>
+            );
+          })}
+          {comprobante.tributos?.map((t, idx) => {
+            const imp = t.importe ?? Math.round(((t.baseImp * t.alic) / 100) * 100) / 100;
+            return (
+              <tr key={`trib-${idx}`}>
+                <td>
+                  {t.desc} ({t.alic}%)
+                </td>
+                <td className="mono">Tributo</td>
+                <td className="mono">{formatMoney(imp, comprobante.moneda)}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
 
@@ -213,6 +238,15 @@ export function ComprobanteSheet({
           <span className="fiscal-total-label mono">
             Neto {formatMoney(comprobante.impNeto, comprobante.moneda)} + IVA{" "}
             {formatMoney(comprobante.impIVA, comprobante.moneda)}
+            {(comprobante.impTrib ?? 0) > 0
+              ? ` + Trib. ${formatMoney(comprobante.impTrib ?? 0, comprobante.moneda)}`
+              : ""}
+          </span>
+        )}
+        {comprobante.letra === "C" && (comprobante.impTrib ?? 0) > 0 && (
+          <span className="fiscal-total-label mono">
+            Subtotal {formatMoney(comprobante.impNeto, comprobante.moneda)} + Trib.{" "}
+            {formatMoney(comprobante.impTrib ?? 0, comprobante.moneda)}
           </span>
         )}
         <span className="fiscal-total-label">Total</span>

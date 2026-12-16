@@ -84,7 +84,22 @@ function formatDraftPreviewBody(draft: ComprobanteRecord): string {
   }
 
   lines.push(`• Condición de venta: ${draft.condicionVenta ?? "Contado"}`);
-  lines.push(`• Concepto (${conceptoLabel}): ${draft.items.map((i) => i.descripcion).join(", ")}`);
+  lines.push(`• Ítems (${conceptoLabel}):`);
+  for (const it of draft.items) {
+    const sub =
+      Math.round(it.cantidad * it.precioUnitario * (1 - (it.bonificacionPct ?? 0) / 100) * 100) /
+      100;
+    const um = it.unidadMedida && it.unidadMedida !== "unidades" ? ` ${it.unidadMedida}` : "";
+    const bonif = it.bonificacionPct ? ` (-${it.bonificacionPct}%)` : "";
+    lines.push(`  - ${it.cantidad}${um} × ${it.descripcion}${bonif}: ${formatMoney(sub, draft.moneda)}`);
+  }
+
+  if (draft.tributos && draft.tributos.length > 0) {
+    for (const t of draft.tributos) {
+      const imp = t.importe ?? Math.round(((t.baseImp * t.alic) / 100) * 100) / 100;
+      lines.push(`• ${t.desc} (${t.alic}%): ${formatMoney(imp, draft.moneda)}`);
+    }
+  }
 
   if (draft.fechaServicioDesde && draft.fechaServicioHasta) {
     lines.push(
@@ -192,12 +207,26 @@ export async function handleWhatsAppEvent(options: HandleWhatsAppEventOptions): 
           items: comprobante.items.map((it) => ({
             descripcion: it.descripcion,
             cantidad: it.cantidad,
+            unidadMedida: it.unidadMedida,
             precioUnitario: it.precioUnitario,
-            subtotal: Math.round(it.cantidad * it.precioUnitario * 100) / 100,
+            bonificacionPct: it.bonificacionPct,
+            subtotal:
+              Math.round(
+                it.cantidad * it.precioUnitario * (1 - (it.bonificacionPct ?? 0) / 100) * 100,
+              ) / 100,
           })),
           impNeto: comprobante.impNeto,
+          impTotConc: comprobante.impTotConc,
+          impOpEx: comprobante.impOpEx,
           impIVA: comprobante.impIVA,
+          impTrib: comprobante.impTrib,
           impTotal: comprobante.impTotal,
+          tributos: comprobante.tributos?.map((t) => ({
+            desc: t.desc,
+            baseImp: t.baseImp,
+            alic: t.alic,
+            importe: t.importe ?? Math.round(((t.baseImp * t.alic) / 100) * 100) / 100,
+          })),
           moneda: comprobante.moneda,
           cotizacion: comprobante.cotizacion,
           cae: comprobante.cae ?? "",

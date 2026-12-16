@@ -411,12 +411,65 @@ export async function runLocalDemoAgent(params: {
       }
     }
 
+    const parseMultiItems = (
+      rawText: string,
+      bonifPct: number,
+    ): Array<{
+      descripcion: string;
+      cantidad: number;
+      unidadMedida: string;
+      precioUnitario: number;
+      bonificacionPct: number;
+      alicuotaIvaId: 5;
+    }> | null => {
+      // Detecta patrones tipo "2 x Consultoría $40.000 + 3 horas Soporte $15.000"
+      const parts = rawText.split(/\s*\+\s*/);
+      if (parts.length < 2) return null;
+      const parsed: Array<{
+        descripcion: string;
+        cantidad: number;
+        unidadMedida: string;
+        precioUnitario: number;
+        bonificacionPct: number;
+        alicuotaIvaId: 5;
+      }> = [];
+      for (const part of parts) {
+        const m = part.match(
+          /(\d+(?:[.,]\d+)?)\s*(?:x|×|(horas?|unidades?|d[ií]as?|meses?|kg))\s+([^$,;\n]+?)\s+(?:a\s+)?\$?\s*(\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?)(?:\s*(lucas?|k))?/i,
+        );
+        if (!m?.[1] || !m[3] || !m[4]) continue;
+        const cantidad = Number(m[1].replace(",", "."));
+        const unidadMedida = m[2] ? m[2].toLowerCase() : "unidades";
+        const descripcion = m[3].trim();
+        let precioUnitario = Number(m[4].replaceAll(".", "").replace(",", "."));
+        if (m[5]) precioUnitario = Math.round(precioUnitario * 1000);
+        if (cantidad > 0 && precioUnitario > 0 && descripcion) {
+          parsed.push({
+            descripcion,
+            cantidad,
+            unidadMedida,
+            precioUnitario,
+            bonificacionPct: bonifPct,
+            alicuotaIvaId: 5,
+          });
+        }
+      }
+      return parsed.length >= 2 ? parsed : null;
+    };
+
+    const bonifMatch =
+      recentUserText.match(/\b(?:bonificaci[oó]n|descuento)\s+(?:del?\s+)?(\d+(?:[.,]\d+)?)\s*%/i) ??
+      recentUserText.match(/\b(\d+(?:[.,]\d+)?)\s*%\s+(?:de\s+)?(?:bonificaci[oó]n|descuento)\b/i);
+    const bonificacionPct = bonifMatch?.[1] ? Number(bonifMatch[1].replace(",", ".")) : 0;
+
+    const multiItems = parseMultiItems(recentUserText, bonificacionPct);
+
     const faltantes: string[] = [];
     if (!receptor) faltantes.push("el **cliente** (nombre de tu agenda, CUIT o Consumidor Final)");
-    if (!amountInfo) faltantes.push("el **monto**");
-    if (!concept) faltantes.push("el **concepto** (ej. *consultoría de noviembre*)");
+    if (!multiItems && !amountInfo) faltantes.push("el **monto**");
+    if (!multiItems && !concept) faltantes.push("el **concepto** (ej. *consultoría de noviembre*)");
 
-    if (faltantes.length > 0 || !receptor || !amountInfo || !concept) {
+    if (faltantes.length > 0 || !receptor || (!multiItems && (!amountInfo || !concept))) {
       return {
         reply: `Para armar el borrador me falta ${faltantes.join(" y ")}. Decime eso y te muestro la vista previa.`,
         toolEvents,
@@ -468,6 +521,42 @@ export async function runLocalDemoAgent(params: {
     const domMatch = recentUserText.match(/\bdomicilio\s+([^,;\n]+)/i);
     const receptorDomicilio = domMatch?.[1]?.trim() || receptor.domicilio;
 
+    // Percepciones / otros tributos (ej. "percepción IIBB 3%", "percepción IVA 3%", "impuesto municipal 1,5%")
+    const tributos: Array<{ id: number; desc: string; alic: number }> = [];
+    const tribRegex =
+      /\b(percepci[oó]n\s+(?:de\s+)?(?:iibb|ingresos\s+brutos|iva|municipal|ganancias)|impuesto\s+(?:municipal|interno|provincial)|retenci[oó]n\s+(?:de\s+)?(?:iibb|iva|ganancias))\s+(?:del?\s+)?(\d+(?:[.,]\d+)?)\s*%/gi;
+    for (const tm of recentUserText.matchAll(tribRegex)) {
+      const label = tm[1]?.trim() ?? "Otros Tributos";
+      const alic = Number((tm[2] ?? "0").replace(",", "."));
+      if (alic > 0) {
+        const lowerLabel = label.toLowerCase();
+        const id = lowerLabel.includes("iva")
+          ? 6
+          : lowerLabel.includes("municipal")
+            ? 3
+            : lowerLabel.includes("interno")
+              ? 4
+              : 7;
+        tributos.push({
+          id,
+          desc: label.charAt(0).toUpperCase() + label.slice(1),
+          alic,
+        });
+      }
+    }
+
+    const monedaFinal = amountInfo?.moneda ?? MONEDA.PESOS;
+    const finalItems = multiItems ?? [
+      {
+        descripcion: concept ?? "Servicios profesionales",
+        cantidad: 1,
+        unidadMedida: "unidades",
+        precioUnitario: amountInfo!.amount,
+        bonificacionPct,
+        alicuotaIvaId: 5 as const,
+      },
+    ];
+
     const draftRes = (await tools.prepararFactura.execute(
       {
         clase,
@@ -483,17 +572,11 @@ export async function runLocalDemoAgent(params: {
         concepto,
         fechaServicioDesde: monthRange?.desde,
         fechaServicioHasta: monthRange?.hasta,
-        moneda: amountInfo.moneda,
-        cotizacion: amountInfo.moneda === MONEDA.DOLARES ? 1150 : 1,
+        moneda: monedaFinal,
+        cotizacion: monedaFinal === MONEDA.DOLARES ? 1150 : 1,
         preciosIncluyenIva: true,
-        items: [
-          {
-            descripcion: concept,
-            cantidad: 1,
-            precioUnitario: amountInfo.amount,
-            alicuotaIvaId: 5,
-          },
-        ],
+        items: finalItems,
+        tributos: tributos.length > 0 ? tributos : undefined,
       },
       execOpts,
     )) as {
@@ -520,9 +603,10 @@ export async function runLocalDemoAgent(params: {
           ? " (período de servicio: mes en curso)"
           : "";
 
+    const itemsResumen = finalItems.map((i) => `${i.cantidad}× ${i.descripcion}`).join(" + ");
     return {
       reply:
-        `Armé el borrador de **Factura ${draftRes.letra}** para **${receptor.nombre}** por **${formatMoneyAr(draftRes.impTotal ?? amountInfo.amount, amountInfo.moneda)}** en concepto de *${concept}*${periodoNota}.\n\n` +
+        `Armé el borrador de **Factura ${draftRes.letra}** para **${receptor.nombre}** por **${formatMoneyAr(draftRes.impTotal ?? amountInfo?.amount ?? 0, monedaFinal)}** (${itemsResumen})${periodoNota}.\n\n` +
         `Revisá la vista previa de abajo y tocá **Confirmar y emitir en ARCA** cuando esté todo bien.`,
       draftCreated: getDraftCreated(),
       toolEvents,

@@ -58,12 +58,26 @@ export async function GET(
     items: comprobante.items.map((it) => ({
       descripcion: it.descripcion,
       cantidad: it.cantidad,
+      unidadMedida: it.unidadMedida,
       precioUnitario: it.precioUnitario,
-      subtotal: Math.round(it.cantidad * it.precioUnitario * 100) / 100,
+      bonificacionPct: it.bonificacionPct,
+      subtotal:
+        Math.round(
+          it.cantidad * it.precioUnitario * (1 - (it.bonificacionPct ?? 0) / 100) * 100,
+        ) / 100,
     })),
     impNeto: comprobante.impNeto,
+    impTotConc: comprobante.impTotConc,
+    impOpEx: comprobante.impOpEx,
     impIVA: comprobante.impIVA,
+    impTrib: comprobante.impTrib,
     impTotal: comprobante.impTotal,
+    tributos: comprobante.tributos?.map((t) => ({
+      desc: t.desc,
+      baseImp: t.baseImp,
+      alic: t.alic,
+      importe: t.importe ?? Math.round(((t.baseImp * t.alic) / 100) * 100) / 100,
+    })),
     moneda: comprobante.moneda,
     cotizacion: comprobante.cotizacion,
     cae: comprobante.cae,

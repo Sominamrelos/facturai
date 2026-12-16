@@ -47,12 +47,26 @@ export type ReceptorComprobante = z.infer<typeof ReceptorComprobanteSchema>;
 export const ItemComprobanteSchema = z.object({
   descripcion: z.string().min(1, "La descripción del ítem es obligatoria"),
   cantidad: z.number().positive("La cantidad debe ser mayor a cero"),
+  unidadMedida: z.string().min(1).optional(),
   precioUnitario: z.number().positive("El precio unitario debe ser mayor a cero"),
+  /** Bonificación / descuento porcentual sobre el ítem (0 a 100). */
+  bonificacionPct: z.number().min(0).max(100).optional(),
   /** Alícuota de IVA (usada en comprobantes A y B; en C se ignora porque no discrimina IVA). Default 21%. */
   alicuotaIvaId: z.nativeEnum(ALICUOTA_IVA).default(ALICUOTA_IVA.VEINTIUNO),
 });
 
 export type ItemComprobante = z.infer<typeof ItemComprobanteSchema>;
+
+export const TributoComprobanteSchema = z.object({
+  /** ID oficial ARCA (FEParamGetTiposTributos): 1=Nacional, 2=Provincial/IIBB, 3=Municipal, 4=Interno, 6=Percep. IVA, 7=Percep. IIBB, 99=Otros */
+  id: z.number().int().positive().default(7),
+  desc: z.string().min(1, "La descripción del tributo es obligatoria"),
+  baseImp: z.number().min(0),
+  alic: z.number().min(0).max(100),
+  importe: z.number().min(0).optional(),
+});
+
+export type TributoComprobante = z.infer<typeof TributoComprobanteSchema>;
 
 export const ComprobanteAsociadoSchema = z.object({
   tipo: z.number().int().positive(),
@@ -78,6 +92,7 @@ export const BorradorComprobanteSchema = z.object({
   /** Si el precio unitario de los ítems ya incluye IVA (típico en Factura B o frases "100.000 final"). */
   preciosIncluyenIva: z.boolean().default(true),
   items: z.array(ItemComprobanteSchema).min(1, "Debe incluir al menos un ítem"),
+  tributos: z.array(TributoComprobanteSchema).optional(),
   comprobantesAsociados: z.array(ComprobanteAsociadoSchema).optional(),
 });
 

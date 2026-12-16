@@ -14,8 +14,17 @@ import QRCode from "qrcode";
 export interface FacturaPdfItem {
   descripcion: string;
   cantidad: number;
+  unidadMedida?: string;
   precioUnitario: number;
+  bonificacionPct?: number;
   subtotal: number;
+}
+
+export interface FacturaPdfTributo {
+  desc: string;
+  baseImp: number;
+  alic: number;
+  importe: number;
 }
 
 export interface FacturaPdfInput {
@@ -47,8 +56,12 @@ export interface FacturaPdfInput {
   condicionVenta?: string;
   items: FacturaPdfItem[];
   impNeto: number;
+  impTotConc?: number;
+  impOpEx?: number;
   impIVA: number;
+  impTrib?: number;
   impTotal: number;
+  tributos?: FacturaPdfTributo[];
   moneda: MonedaId;
   cotizacion: number;
   cae: string;
@@ -371,18 +384,19 @@ export async function generarFacturaPdf(input: FacturaPdfInput): Promise<Buffer>
 
     // Tabla de ítems
     doc.rect(left, y, width, 22).fill("#1F2933");
-    doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#FFFFFF");
-    doc.text("Producto / Servicio", left + 10, y + 7, { width: 260 });
-    doc.text("Cant.", left + 275, y + 7, { width: 55, align: "right" });
-    doc.text("Precio Unit.", left + 335, y + 7, { width: 85, align: "right" });
-    doc.text("Subtotal", left + 425, y + 7, { width: 88, align: "right" });
+    doc.font("Helvetica-Bold").fontSize(8.2).fillColor("#FFFFFF");
+    doc.text("Producto / Servicio", left + 8, y + 7, { width: 205 });
+    doc.text("Cant. / U.M.", left + 215, y + 7, { width: 70, align: "right" });
+    doc.text("Precio Unit.", left + 290, y + 7, { width: 78, align: "right" });
+    doc.text("Bonif.", left + 372, y + 7, { width: 42, align: "right" });
+    doc.text("Subtotal", left + 418, y + 7, { width: 95, align: "right" });
     y += 22;
 
-    doc.font("Helvetica").fontSize(8.5).fillColor(ink);
+    doc.font("Helvetica").fontSize(8.2).fillColor(ink);
     for (const item of input.items) {
       const rowHeight = Math.max(
         22,
-        doc.heightOfString(item.descripcion, { width: 260 }) + 10,
+        doc.heightOfString(item.descripcion, { width: 205 }) + 10,
       );
       doc
         .moveTo(left, y + rowHeight)
@@ -391,30 +405,55 @@ export async function generarFacturaPdf(input: FacturaPdfInput): Promise<Buffer>
         .lineWidth(0.5)
         .stroke();
 
-      doc.text(item.descripcion, left + 10, y + 6, { width: 260 });
-      doc.text(String(item.cantidad), left + 275, y + 6, { width: 55, align: "right" });
-      doc.text(formatMoney(item.precioUnitario, input.moneda), left + 335, y + 6, {
-        width: 85,
+      const umLabel = item.unidadMedida && item.unidadMedida !== "unidades" ? ` ${item.unidadMedida}` : "";
+      doc.text(item.descripcion, left + 8, y + 6, { width: 205 });
+      doc.text(`${item.cantidad}${umLabel}`, left + 215, y + 6, { width: 70, align: "right" });
+      doc.text(formatMoney(item.precioUnitario, input.moneda), left + 290, y + 6, {
+        width: 78,
         align: "right",
       });
-      doc.text(formatMoney(item.subtotal, input.moneda), left + 425, y + 6, {
-        width: 88,
+      doc.text(item.bonificacionPct ? `${item.bonificacionPct}%` : "—", left + 372, y + 6, {
+        width: 42,
+        align: "right",
+      });
+      doc.text(formatMoney(item.subtotal, input.moneda), left + 418, y + 6, {
+        width: 95,
         align: "right",
       });
       y += rowHeight;
     }
 
+    // Bloque de Otros Tributos / Percepciones (si existen)
+    if (input.tributos && input.tributos.length > 0) {
+      y += 10;
+      doc.font("Helvetica-Bold").fontSize(8.2).fillColor(ink).text("Detalle de Otros Tributos / Percepciones", left + 8, y);
+      y += 13;
+      doc.font("Helvetica").fontSize(8).fillColor(muted);
+      for (const trib of input.tributos) {
+        doc
+          .text(`${trib.desc} (${trib.alic}% s/ ${formatMoney(trib.baseImp, input.moneda)})`, left + 8, y, {
+            width: 380,
+          })
+          .fillColor(ink)
+          .text(formatMoney(trib.importe, input.moneda), left + 418, y, { width: 95, align: "right" })
+          .fillColor(muted);
+        y += 13;
+      }
+    }
+
     // Totales + Pie con QR y CAE (anclado al fondo de la página A4)
-    const totalsTop = Math.max(y + 24, 590);
-    doc.rect(left, totalsTop, width, 66).strokeColor(line).lineWidth(0.8).stroke();
+    const hasTrib = (input.impTrib ?? 0) > 0;
+    const hasNoGravOrEx = (input.impTotConc ?? 0) > 0 || (input.impOpEx ?? 0) > 0;
+    const boxH = 66 + (hasTrib ? 16 : 0) + (hasNoGravOrEx ? 16 : 0);
+    const totalsTop = Math.max(y + 18, 656 - boxH);
+    doc.rect(left, totalsTop, width, boxH).strokeColor(line).lineWidth(0.8).stroke();
 
     let totY = totalsTop + 10;
+    doc.font("Helvetica").fontSize(9);
     if (input.letra !== "C") {
       doc
-        .font("Helvetica")
-        .fontSize(9)
         .fillColor(muted)
-        .text("Importe Neto Gravado:", left + 270, totY, { width: 135, align: "right" })
+        .text("Importe Neto Gravado:", left + 260, totY, { width: 145, align: "right" })
         .fillColor(ink)
         .text(formatMoney(input.impNeto, input.moneda), left + 410, totY, {
           width: 102,
@@ -422,24 +461,60 @@ export async function generarFacturaPdf(input: FacturaPdfInput): Promise<Buffer>
         });
       totY += 15;
 
+      if (hasNoGravOrEx) {
+        doc
+          .fillColor(muted)
+          .text("No Gravado / Exento:", left + 260, totY, { width: 145, align: "right" })
+          .fillColor(ink)
+          .text(
+            formatMoney((input.impTotConc ?? 0) + (input.impOpEx ?? 0), input.moneda),
+            left + 410,
+            totY,
+            { width: 102, align: "right" },
+          );
+        totY += 15;
+      }
+
       doc
         .fillColor(muted)
-        .text("IVA:", left + 270, totY, { width: 135, align: "right" })
+        .text("IVA:", left + 260, totY, { width: 145, align: "right" })
         .fillColor(ink)
         .text(formatMoney(input.impIVA, input.moneda), left + 410, totY, {
           width: 102,
           align: "right",
         });
-      totY += 17;
-    } else {
-      totY += 20;
+      totY += 15;
+    } else if (hasTrib) {
+      doc
+        .fillColor(muted)
+        .text("Subtotal:", left + 260, totY, { width: 145, align: "right" })
+        .fillColor(ink)
+        .text(formatMoney(input.impNeto, input.moneda), left + 410, totY, {
+          width: 102,
+          align: "right",
+        });
+      totY += 15;
+    }
+
+    if (hasTrib) {
+      doc
+        .fillColor(muted)
+        .text("Importe Otros Tributos:", left + 260, totY, { width: 145, align: "right" })
+        .fillColor(ink)
+        .text(formatMoney(input.impTrib ?? 0, input.moneda), left + 410, totY, {
+          width: 102,
+          align: "right",
+        });
+      totY += 15;
+    } else if (input.letra === "C") {
+      totY += 18;
     }
 
     doc
       .font("Helvetica-Bold")
       .fontSize(11)
       .fillColor(ink)
-      .text("Importe Total:", left + 270, totY, { width: 135, align: "right" })
+      .text("Importe Total:", left + 260, totY, { width: 145, align: "right" })
       .text(formatMoney(input.impTotal, input.moneda), left + 410, totY, {
         width: 102,
         align: "right",

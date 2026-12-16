@@ -102,8 +102,12 @@ CREATE TABLE IF NOT EXISTS comprobantes (
   receptor_email text,
   receptor_domicilio text,
   imp_neto double precision NOT NULL,
+  imp_tot_conc double precision NOT NULL DEFAULT 0,
+  imp_op_ex double precision NOT NULL DEFAULT 0,
   imp_iva double precision NOT NULL,
+  imp_trib double precision NOT NULL DEFAULT 0,
   imp_total double precision NOT NULL,
+  tributos jsonb,
   comprobantes_asociados jsonb,
   cae text,
   cae_fch_vto text,
@@ -114,6 +118,10 @@ CREATE TABLE IF NOT EXISTS comprobantes (
 );
 ALTER TABLE comprobantes ADD COLUMN IF NOT EXISTS condicion_venta text NOT NULL DEFAULT 'Contado';
 ALTER TABLE comprobantes ADD COLUMN IF NOT EXISTS receptor_domicilio text;
+ALTER TABLE comprobantes ADD COLUMN IF NOT EXISTS imp_tot_conc double precision NOT NULL DEFAULT 0;
+ALTER TABLE comprobantes ADD COLUMN IF NOT EXISTS imp_op_ex double precision NOT NULL DEFAULT 0;
+ALTER TABLE comprobantes ADD COLUMN IF NOT EXISTS imp_trib double precision NOT NULL DEFAULT 0;
+ALTER TABLE comprobantes ADD COLUMN IF NOT EXISTS tributos jsonb;
 CREATE INDEX IF NOT EXISTS comprobantes_emisor_idx ON comprobantes(emisor_id, created_at);
 CREATE INDEX IF NOT EXISTS comprobantes_emisor_nro_idx ON comprobantes(emisor_id, pto_vta, cbte_tipo, cbte_nro);
 
@@ -123,9 +131,13 @@ CREATE TABLE IF NOT EXISTS comprobante_items (
   orden integer NOT NULL DEFAULT 0,
   descripcion text NOT NULL,
   cantidad double precision NOT NULL,
+  unidad_medida text NOT NULL DEFAULT 'unidades',
   precio_unitario double precision NOT NULL,
+  bonificacion_pct double precision NOT NULL DEFAULT 0,
   alicuota_iva_id integer NOT NULL DEFAULT 5
 );
+ALTER TABLE comprobante_items ADD COLUMN IF NOT EXISTS unidad_medida text NOT NULL DEFAULT 'unidades';
+ALTER TABLE comprobante_items ADD COLUMN IF NOT EXISTS bonificacion_pct double precision NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS items_comprobante_idx ON comprobante_items(comprobante_id);
 
 CREATE TABLE IF NOT EXISTS audit_logs (

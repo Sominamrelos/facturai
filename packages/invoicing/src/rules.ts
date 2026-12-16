@@ -11,6 +11,7 @@ import {
   type CbteTipo,
   type CondicionIvaReceptorId,
   type SolicitarCaeInput,
+  type TributoInput,
 } from "@facturai/arca";
 import {
   BorradorComprobanteSchema,
@@ -149,7 +150,10 @@ export interface SolicitudPreparada {
   request: SolicitarCaeInput;
   resumen: {
     impNeto: number;
+    impTotConc: number;
+    impOpEx: number;
     impIVA: number;
+    impTrib: number;
     impTotal: number;
   };
 }
@@ -220,26 +224,43 @@ export function armarSolicitudCae(
     );
   }
 
-  // 4. Cálculo de importes e IVA
+  // 4. Cálculo de importes, bonificaciones, IVA y otros tributos
   let impNeto = 0;
+  let impTotConc = 0;
+  let impOpEx = 0;
   let impIVA = 0;
+  let impTrib = 0;
   let impTotal = 0;
   let ivaArray: AlicIvaInput[] | undefined;
 
+  const calcItemNetSubtotal = (item: BorradorComprobante["items"][number]) => {
+    const bruto = item.cantidad * item.precioUnitario;
+    const factor = 1 - (item.bonificacionPct ?? 0) / 100;
+    return bruto * factor;
+  };
+
   if (letra === "C") {
     // Factura C (Monotributo / Exento): nunca discrimina IVA ni envía array <Iva>
-    const total = round2(
-      borrador.items.reduce((acc, item) => acc + item.cantidad * item.precioUnitario, 0),
+    const totalItems = round2(
+      borrador.items.reduce((acc, item) => acc + calcItemNetSubtotal(item), 0),
     );
-    impNeto = total;
+    impNeto = totalItems;
     impIVA = 0;
-    impTotal = total;
   } else {
-    // Comprobantes A, B y M: agrupan bases e IVA por alícuota
+    // Comprobantes A, B y M: agrupan bases e IVA por alícuota y separan No Gravado / Exento
     const porAlicuota = new Map<AlicuotaIvaId, { base: number; iva: number }>();
 
     for (const item of borrador.items) {
-      const subtotal = item.cantidad * item.precioUnitario;
+      const subtotal = calcItemNetSubtotal(item);
+      if (item.alicuotaIvaId === ALICUOTA_IVA.NO_GRAVADO) {
+        impTotConc = round2(impTotConc + subtotal);
+        continue;
+      }
+      if (item.alicuotaIvaId === ALICUOTA_IVA.EXENTO) {
+        impOpEx = round2(impOpEx + subtotal);
+        continue;
+      }
+
       const pct = PORCENTAJE_IVA[item.alicuotaIvaId];
       let baseItem: number;
       let ivaItem: number;
@@ -258,16 +279,35 @@ export function armarSolicitudCae(
       porAlicuota.set(item.alicuotaIvaId, prev);
     }
 
-    ivaArray = [];
-    for (const [id, vals] of porAlicuota.entries()) {
-      const baseImp = round2(vals.base);
-      const importe = round2(vals.iva);
-      ivaArray.push({ id, baseImp, importe });
-      impNeto = round2(impNeto + baseImp);
-      impIVA = round2(impIVA + importe);
+    if (porAlicuota.size > 0) {
+      ivaArray = [];
+      for (const [id, vals] of porAlicuota.entries()) {
+        const baseImp = round2(vals.base);
+        const importe = round2(vals.iva);
+        ivaArray.push({ id, baseImp, importe });
+        impNeto = round2(impNeto + baseImp);
+        impIVA = round2(impIVA + importe);
+      }
     }
-    impTotal = round2(impNeto + impIVA);
   }
+
+  let tributosArray: TributoInput[] | undefined;
+  if (borrador.tributos && borrador.tributos.length > 0) {
+    tributosArray = borrador.tributos.map((t) => {
+      const baseImp = round2(t.baseImp);
+      const importe = t.importe !== undefined ? round2(t.importe) : round2((baseImp * t.alic) / 100);
+      impTrib = round2(impTrib + importe);
+      return {
+        id: t.id,
+        desc: t.desc,
+        baseImp,
+        alic: t.alic,
+        importe,
+      };
+    });
+  }
+
+  impTotal = round2(impNeto + impTotConc + impOpEx + impIVA + impTrib);
 
   // 5. Tope de identificación de Consumidor Final (configurable)
   const topeCf = options?.topeIdentificacionConsumidorFinal;
@@ -294,10 +334,10 @@ export function armarSolicitudCae(
         cbteHasta: cbteNro,
         cbteFch: borrador.fechaEmision,
         impTotal,
-        impTotConc: 0,
+        impTotConc,
         impNeto,
-        impOpEx: 0,
-        impTrib: 0,
+        impOpEx,
+        impTrib,
         impIVA,
         fchServDesde: requiereFechasServicio ? borrador.fechaServicioDesde : undefined,
         fchServHasta: requiereFechasServicio ? borrador.fechaServicioHasta : undefined,
@@ -306,6 +346,7 @@ export function armarSolicitudCae(
         monCotiz: borrador.cotizacion,
         condicionIvaReceptorId: borrador.receptor.condicionIvaId,
         cbtesAsoc: borrador.comprobantesAsociados,
+        tributos: tributosArray,
         iva: ivaArray,
       },
     ],
@@ -316,6 +357,6 @@ export function armarSolicitudCae(
     cbteTipo,
     borrador,
     request,
-    resumen: { impNeto, impIVA, impTotal },
+    resumen: { impNeto, impTotConc, impOpEx, impIVA, impTrib, impTotal },
   };
 }

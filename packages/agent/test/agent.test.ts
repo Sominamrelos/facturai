@@ -256,4 +256,30 @@ describe("@facturai/agent", () => {
     expect(res.reply).toContain("ARCA");
     expect(res.reply).toContain("C");
   });
+
+  it("arma borrador con múltiples ítems, cantidades, bonificación y percepción IIBB", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content:
+            "Facturale a Estudio Norte SRL 2 x Consultoría $40.000 + 3 horas Soporte $10.000, descuento 10%, percepción IIBB 3%, cuenta corriente",
+        },
+      ],
+    });
+
+    // Subtotal bruto = 80.000 + 30.000 = 110.000; con 10% bonif = 99.000; IIBB 3% = 2.970; Total = 101.970
+    expect(res.draftCreated).toBeDefined();
+    expect(res.draftCreated?.items).toHaveLength(2);
+    expect(res.draftCreated?.items[0]?.cantidad).toBe(2);
+    expect(res.draftCreated?.items[1]?.unidadMedida).toBe("horas");
+    expect(res.draftCreated?.items[0]?.bonificacionPct).toBe(10);
+    expect(res.draftCreated?.impNeto).toBe(99000);
+    expect(res.draftCreated?.impTrib).toBe(2970);
+    expect(res.draftCreated?.impTotal).toBe(101970);
+    expect(res.draftCreated?.condicionVenta).toBe("Cuenta Corriente");
+    expect(res.draftCreated?.tributos?.[0]?.alic).toBe(3);
+  });
 });

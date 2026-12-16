@@ -158,11 +158,34 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
             z.object({
               descripcion: z.string().min(1),
               cantidad: z.number().positive().default(1),
+              unidadMedida: z.string().min(1).default("unidades"),
               precioUnitario: z.number().positive(),
+              bonificacionPct: z.number().min(0).max(100).default(0),
               alicuotaIvaId: z.nativeEnum(ALICUOTA_IVA).default(ALICUOTA_IVA.VEINTIUNO),
             }),
           )
           .min(1),
+        tributos: z
+          .array(
+            z.object({
+              id: z
+                .number()
+                .int()
+                .positive()
+                .default(7)
+                .describe("1=Nacional, 2=Provincial/IIBB, 3=Municipal, 4=Interno, 6=Percep. IVA, 7=Percep. IIBB, 99=Otros"),
+              desc: z.string().min(1).describe("Descripción del tributo/percepción (ej. Percepción IIBB CABA)"),
+              baseImp: z
+                .number()
+                .min(0)
+                .optional()
+                .describe("Base imponible; si se omite se calcula sobre el subtotal neto de los ítems"),
+              alic: z.number().min(0).max(100).describe("Alícuota porcentual (ej. 3 para 3%)"),
+              importe: z.number().min(0).optional().describe("Importe explícito; si se omite se calcula baseImp * alic / 100"),
+            }),
+          )
+          .optional()
+          .describe("Otros tributos, percepciones o impuestos internos"),
       }),
       execute: async (input) => {
         const emisor = await store.getEmisor();
@@ -177,6 +200,32 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
         const fechaVtoPago = esServicio ? (input.fechaVtoPago ?? hoy) : undefined;
 
         try {
+          // Subtotal base de ítems para tributos sin baseImp explícita
+          const defaultBaseImp =
+            Math.round(
+              input.items.reduce(
+                (acc, it) =>
+                  acc +
+                  it.cantidad * it.precioUnitario * (1 - (it.bonificacionPct ?? 0) / 100),
+                0,
+              ) * 100,
+            ) / 100;
+
+          const resolvedTributos = input.tributos?.map((t) => {
+            const baseImp = t.baseImp ?? defaultBaseImp;
+            const importe =
+              t.importe !== undefined
+                ? Math.round(t.importe * 100) / 100
+                : Math.round(((baseImp * t.alic) / 100) * 100) / 100;
+            return {
+              id: t.id,
+              desc: t.desc,
+              baseImp,
+              alic: t.alic,
+              importe,
+            };
+          });
+
           // Validación determinística con @facturai/invoicing (nunca delegada al LLM)
           const preparada = armarSolicitudCae(
             {
@@ -202,6 +251,7 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
               cotizacion: input.cotizacion,
               preciosIncluyenIva: input.preciosIncluyenIva,
               items: input.items,
+              tributos: resolvedTributos,
             },
             1,
           );
@@ -238,8 +288,12 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
             },
             items: preparada.borrador.items,
             impNeto: preparada.resumen.impNeto,
+            impTotConc: preparada.resumen.impTotConc,
+            impOpEx: preparada.resumen.impOpEx,
             impIVA: preparada.resumen.impIVA,
+            impTrib: preparada.resumen.impTrib,
             impTotal: preparada.resumen.impTotal,
+            tributos: resolvedTributos,
           });
 
           callbacks.onDraftCreated?.(draft);
@@ -258,7 +312,10 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
             condicionVenta: draft.condicionVenta,
             receptorDomicilio: draft.receptor.domicilio,
             impNeto: draft.impNeto,
+            impTotConc: draft.impTotConc,
+            impOpEx: draft.impOpEx,
             impIVA: draft.impIVA,
+            impTrib: draft.impTrib,
             impTotal: draft.impTotal,
             fechaServicioDesde: draft.fechaServicioDesde,
             fechaServicioHasta: draft.fechaServicioHasta,
