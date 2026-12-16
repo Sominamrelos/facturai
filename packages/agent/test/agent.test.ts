@@ -221,4 +221,121 @@ describe("@facturai/agent", () => {
     expect(res.reply).toContain("83%");
     expect(res.reply).toContain("Cat. D");
   });
+
+  it("captura condición de venta y domicilio del receptor en el borrador", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content:
+            "Facturale a Juan Pérez 85.000 por consultoría, transferencia bancaria, domicilio Av. Santa Fe 2450",
+        },
+      ],
+    });
+
+    expect(res.draftCreated).toBeDefined();
+    expect(res.draftCreated?.condicionVenta).toBe("Transferencia bancaria");
+    expect(res.draftCreated?.receptor.domicilio).toBe("Av. Santa Fe 2450");
+  });
+
+  it("rechaza letra de factura incompatible con la condición IVA del emisor (Monotributista pidiendo Factura A)", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content: "Haceme una Factura A a Estudio Norte SRL 120.000 por soporte",
+        },
+      ],
+    });
+
+    expect(res.draftCreated).toBeUndefined();
+    expect(res.reply).toContain("ARCA");
+    expect(res.reply).toContain("C");
+  });
+
+  it("arma borrador con múltiples ítems, cantidades, bonificación y percepción IIBB", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content:
+            "Facturale a Estudio Norte SRL 2 x Consultoría $40.000 + 3 horas Soporte $10.000, descuento 10%, percepción IIBB 3%, cuenta corriente",
+        },
+      ],
+    });
+
+    // Subtotal bruto = 80.000 + 30.000 = 110.000; con 10% bonif = 99.000; IIBB 3% = 2.970; Total = 101.970
+    expect(res.draftCreated).toBeDefined();
+    expect(res.draftCreated?.items).toHaveLength(2);
+    expect(res.draftCreated?.items[0]?.cantidad).toBe(2);
+    expect(res.draftCreated?.items[1]?.unidadMedida).toBe("horas");
+    expect(res.draftCreated?.items[0]?.bonificacionPct).toBe(10);
+    expect(res.draftCreated?.impNeto).toBe(99000);
+    expect(res.draftCreated?.impTrib).toBe(2970);
+    expect(res.draftCreated?.impTotal).toBe(101970);
+    expect(res.draftCreated?.condicionVenta).toBe("Cuenta Corriente");
+    expect(res.draftCreated?.tributos?.[0]?.alic).toBe(3);
+  });
+
+  it("no confunde número de domicilio con monto cuando falta el importe", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content: "Facturale a Juan Pérez por consultoría, domicilio Av. Santa Fe 2450",
+        },
+      ],
+    });
+
+    expect(res.draftCreated).toBeUndefined();
+    expect(res.reply.toLowerCase()).toContain("monto");
+  });
+
+  it("permite anulación parcial por monto sin confundir el monto con el número de factura", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content: "Nota de crédito parcial por 20.000 de la factura 124",
+        },
+      ],
+    });
+
+    expect(res.draftCreated).toBeDefined();
+    expect(res.draftCreated?.clase).toBe("nota_credito");
+    expect(res.draftCreated?.comprobantesAsociados?.[0]?.nro).toBe(124);
+    expect(res.draftCreated?.impTotal).toBe(20000);
+  });
+
+  it("resuelve anulación en 2 turnos cuando el usuario responde el número después", async () => {
+    const { store } = createTestStore();
+    const t1 = await runFacturaiAgent({
+      store,
+      messages: [{ role: "user", content: "Anulá una factura" }],
+    });
+    expect(t1.draftCreated).toBeUndefined();
+    expect(t1.reply).toContain("número de factura");
+
+    const t2 = await runFacturaiAgent({
+      store,
+      messages: [
+        { role: "user", content: "Anulá una factura" },
+        { role: "assistant", content: t1.reply },
+        { role: "user", content: "124" },
+      ],
+    });
+    expect(t2.draftCreated).toBeDefined();
+    expect(t2.draftCreated?.clase).toBe("nota_credito");
+    expect(t2.draftCreated?.comprobantesAsociados?.[0]?.nro).toBe(124);
+  });
 });

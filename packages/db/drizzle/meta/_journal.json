@@ -22,6 +22,20 @@
       "when": 1797443616468,
       "tag": "0002_flowery_professor_monster",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797452500000,
+      "tag": "0003_invoice_fiscal_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797453000000,
+      "tag": "0004_items_tributos_details",
+      "breakpoints": true
     }
   ]
 }

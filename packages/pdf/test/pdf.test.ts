@@ -25,7 +25,9 @@ describe("@facturai/pdf", () => {
         docTipo: DOC_TIPO.CUIT,
         docNro: "30500001735",
         condicionIvaId: CONDICION_IVA_RECEPTOR.RESPONSABLE_MONOTRIBUTO,
+        domicilio: "Thames 1420, CABA",
       },
+      condicionVenta: "Transferencia bancaria",
       items: [
         {
           descripcion: "Consultoría de producto – noviembre 2026",

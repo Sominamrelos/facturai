@@ -12,6 +12,7 @@ import type {
   CondicionIvaEmisor,
   ItemComprobante,
   LetraComprobante,
+  TributoComprobante,
 } from "@facturai/invoicing";
 
 export interface EmisorProfile {
@@ -65,6 +66,7 @@ export interface ComprobanteRecord {
   moneda: MonedaId;
   cotizacion: number;
   preciosIncluyenIva: boolean;
+  condicionVenta?: string;
   receptor: {
     clienteId?: string;
     nombre: string;
@@ -72,11 +74,16 @@ export interface ComprobanteRecord {
     docNro: string;
     condicionIvaId: CondicionIvaReceptorId;
     email?: string;
+    domicilio?: string;
   };
   items: ItemComprobante[];
   impNeto: number;
+  impTotConc?: number;
+  impOpEx?: number;
   impIVA: number;
+  impTrib?: number;
   impTotal: number;
+  tributos?: TributoComprobante[];
   comprobantesAsociados?: ComprobanteAsociado[];
   cae?: string;
   caeFchVto?: string;

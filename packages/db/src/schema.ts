@@ -10,7 +10,7 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { ComprobanteAsociado } from "@facturai/invoicing";
+import type { ComprobanteAsociado, TributoComprobante } from "@facturai/invoicing";
 
 export const usuarios = pgTable("usuarios", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -106,14 +106,20 @@ export const comprobantes = pgTable(
     moneda: text("moneda").notNull().default("PES"),
     cotizacion: doublePrecision("cotizacion").notNull().default(1),
     preciosIncluyenIva: boolean("precios_incluyen_iva").notNull().default(true),
+    condicionVenta: text("condicion_venta").notNull().default("Contado"),
     receptorNombre: text("receptor_nombre").notNull(),
     receptorDocTipo: integer("receptor_doc_tipo").notNull(),
     receptorDocNro: text("receptor_doc_nro").notNull().default("0"),
     receptorCondicionIvaId: integer("receptor_condicion_iva_id").notNull(),
     receptorEmail: text("receptor_email"),
+    receptorDomicilio: text("receptor_domicilio"),
     impNeto: doublePrecision("imp_neto").notNull(),
+    impTotConc: doublePrecision("imp_tot_conc").notNull().default(0),
+    impOpEx: doublePrecision("imp_op_ex").notNull().default(0),
     impIVA: doublePrecision("imp_iva").notNull(),
+    impTrib: doublePrecision("imp_trib").notNull().default(0),
     impTotal: doublePrecision("imp_total").notNull(),
+    tributos: jsonb("tributos").$type<TributoComprobante[] | null>(),
     comprobantesAsociados: jsonb("comprobantes_asociados").$type<ComprobanteAsociado[] | null>(),
     cae: text("cae"),
     caeFchVto: text("cae_fch_vto"),
@@ -138,7 +144,9 @@ export const comprobanteItems = pgTable(
     orden: integer("orden").notNull().default(0),
     descripcion: text("descripcion").notNull(),
     cantidad: doublePrecision("cantidad").notNull(),
+    unidadMedida: text("unidad_medida").notNull().default("unidades"),
     precioUnitario: doublePrecision("precio_unitario").notNull(),
+    bonificacionPct: doublePrecision("bonificacion_pct").notNull().default(0),
     alicuotaIvaId: integer("alicuota_iva_id").notNull().default(5),
   },
   (t) => [index("items_comprobante_idx").on(t.comprobanteId)],

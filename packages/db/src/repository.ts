@@ -204,14 +204,21 @@ export class TenantFacturaiRepository implements AgentStore {
       .orderBy(desc(clientes.createdAt));
 
     const mapped = rows.map(this.mapCliente);
-    const q = query.trim().toLowerCase();
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .trim();
+
+    const q = norm(query);
     if (!q) return mapped;
 
     const qDigits = q.replace(/[^0-9]/g, "");
     return mapped.filter(
       (c) =>
-        c.nombre.toLowerCase().includes(q) ||
-        (c.email?.toLowerCase().includes(q) ?? false) ||
+        norm(c.nombre).includes(q) ||
+        (c.email ? norm(c.email).includes(q) : false) ||
         (qDigits.length >= 4 && c.docNro.includes(qDigits)),
     );
   }
@@ -340,14 +347,20 @@ export class TenantFacturaiRepository implements AgentStore {
         moneda: draft.moneda,
         cotizacion: draft.cotizacion,
         preciosIncluyenIva: draft.preciosIncluyenIva,
+        condicionVenta: draft.condicionVenta ?? "Contado",
         receptorNombre: draft.receptor.nombre,
         receptorDocTipo: draft.receptor.docTipo,
         receptorDocNro: draft.receptor.docNro,
         receptorCondicionIvaId: draft.receptor.condicionIvaId,
         receptorEmail: draft.receptor.email ?? null,
+        receptorDomicilio: draft.receptor.domicilio ?? null,
         impNeto: draft.impNeto,
+        impTotConc: draft.impTotConc ?? 0,
+        impOpEx: draft.impOpEx ?? 0,
         impIVA: draft.impIVA,
+        impTrib: draft.impTrib ?? 0,
         impTotal: draft.impTotal,
+        tributos: draft.tributos ?? null,
         comprobantesAsociados: draft.comprobantesAsociados ?? null,
         cae: draft.cae ?? null,
         caeFchVto: draft.caeFchVto ?? null,
@@ -367,7 +380,9 @@ export class TenantFacturaiRepository implements AgentStore {
           orden: idx,
           descripcion: it.descripcion,
           cantidad: it.cantidad,
+          unidadMedida: it.unidadMedida ?? "unidades",
           precioUnitario: it.precioUnitario,
+          bonificacionPct: it.bonificacionPct ?? 0,
           alicuotaIvaId: it.alicuotaIvaId,
         })),
       );
@@ -419,10 +434,15 @@ export class TenantFacturaiRepository implements AgentStore {
       .select()
       .from(comprobantes)
       .where(and(...conditions))
-      .limit(1);
+      .limit(10);
 
     const hydrated = await this.hydrateComprobantes(rows);
-    return hydrated[0] ?? null;
+    return (
+      hydrated.find((c) => c.clase === "factura") ??
+      hydrated.find((c) => c.clase === "nota_debito") ??
+      hydrated[0] ??
+      null
+    );
   }
 
   async obtenerComprobante(id: string): Promise<ComprobanteRecord | null> {
@@ -527,6 +547,7 @@ export class TenantFacturaiRepository implements AgentStore {
         cotizacion: rec.cotizacion,
         preciosIncluyenIva: rec.preciosIncluyenIva,
         items: rec.items,
+        tributos: rec.tributos,
         comprobantesAsociados: rec.comprobantesAsociados,
       },
     });
@@ -807,6 +828,7 @@ export class TenantFacturaiRepository implements AgentStore {
       moneda: row.moneda,
       cotizacion: row.cotizacion,
       preciosIncluyenIva: row.preciosIncluyenIva,
+      condicionVenta: row.condicionVenta ?? "Contado",
       receptor: {
         clienteId: row.clienteId ?? undefined,
         nombre: row.receptorNombre,
@@ -814,16 +836,23 @@ export class TenantFacturaiRepository implements AgentStore {
         docNro: row.receptorDocNro,
         condicionIvaId: row.receptorCondicionIvaId as CondicionIvaReceptorId,
         email: row.receptorEmail ?? undefined,
+        domicilio: row.receptorDomicilio ?? undefined,
       },
       items: (itemsByCmp.get(row.id) ?? []).map((it) => ({
         descripcion: it.descripcion,
         cantidad: it.cantidad,
+        unidadMedida: it.unidadMedida ?? "unidades",
         precioUnitario: it.precioUnitario,
+        bonificacionPct: it.bonificacionPct ?? 0,
         alicuotaIvaId: it.alicuotaIvaId as AlicuotaIvaId,
       })),
       impNeto: row.impNeto,
+      impTotConc: row.impTotConc ?? 0,
+      impOpEx: row.impOpEx ?? 0,
       impIVA: row.impIVA,
+      impTrib: row.impTrib ?? 0,
       impTotal: row.impTotal,
+      tributos: row.tributos ?? undefined,
       comprobantesAsociados: row.comprobantesAsociados ?? undefined,
       cae: row.cae ?? undefined,
       caeFchVto: row.caeFchVto ?? undefined,

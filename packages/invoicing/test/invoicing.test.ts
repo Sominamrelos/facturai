@@ -109,7 +109,14 @@ describe("reglas determinísticas de comprobantes", () => {
 
     expect(ok.letra).toBe("C");
     expect(ok.cbteTipo).toBe(CBTE_TIPO.FACTURA_C);
-    expect(ok.resumen).toEqual({ impNeto: 85000, impIVA: 0, impTotal: 85000 });
+    expect(ok.resumen).toEqual({
+      impNeto: 85000,
+      impTotConc: 0,
+      impOpEx: 0,
+      impIVA: 0,
+      impTrib: 0,
+      impTotal: 85000,
+    });
     expect(ok.request.detalles[0]?.iva).toBeUndefined();
     expect(ok.request.detalles[0]?.condicionIvaReceptorId).toBe(
       CONDICION_IVA_RECEPTOR.CONSUMIDOR_FINAL,
@@ -148,7 +155,14 @@ describe("reglas determinísticas de comprobantes", () => {
     );
 
     expect(facA.letra).toBe("A");
-    expect(facA.resumen).toEqual({ impNeto: 2000, impIVA: 315, impTotal: 2315 });
+    expect(facA.resumen).toEqual({
+      impNeto: 2000,
+      impTotConc: 0,
+      impOpEx: 0,
+      impIVA: 315,
+      impTrib: 0,
+      impTotal: 2315,
+    });
     expect(facA.request.detalles[0]?.iva).toEqual([
       { id: ALICUOTA_IVA.VEINTIUNO, baseImp: 1000, importe: 210 },
       { id: ALICUOTA_IVA.DIEZ_COMA_CINCO, baseImp: 1000, importe: 105 },
@@ -172,7 +186,69 @@ describe("reglas determinísticas de comprobantes", () => {
     );
 
     expect(facB.letra).toBe("B");
-    expect(facB.resumen).toEqual({ impNeto: 1000, impIVA: 210, impTotal: 1210 });
+    expect(facB.resumen).toEqual({
+      impNeto: 1000,
+      impTotConc: 0,
+      impOpEx: 0,
+      impIVA: 210,
+      impTrib: 0,
+      impTotal: 1210,
+    });
+  });
+
+  it("calcula múltiples ítems con bonificación, exento y otros tributos (percepción IIBB) en Factura A", () => {
+    const facA = armarSolicitudCae(
+      {
+        emisor: EMISOR_RI,
+        receptor: {
+          nombre: "Empresa Cliente S.A.",
+          docTipo: DOC_TIPO.CUIT,
+          docNro: "30-50000173-5",
+          condicionIvaId: CONDICION_IVA_RECEPTOR.IVA_RESPONSABLE_INSCRIPTO,
+        },
+        concepto: CONCEPTO.PRODUCTOS,
+        fechaEmision: "20261209",
+        preciosIncluyenIva: false,
+        items: [
+          {
+            descripcion: "Licencia anual",
+            cantidad: 2,
+            unidadMedida: "unidades",
+            precioUnitario: 1000,
+            bonificacionPct: 10, // 2000 - 10% = 1800 neto + 378 IVA (21%)
+            alicuotaIvaId: ALICUOTA_IVA.VEINTIUNO,
+          },
+          {
+            descripcion: "Libro técnico exento",
+            cantidad: 1,
+            precioUnitario: 500,
+            alicuotaIvaId: ALICUOTA_IVA.EXENTO,
+          },
+        ],
+        tributos: [
+          {
+            id: 7,
+            desc: "Percepción IIBB CABA",
+            baseImp: 1800,
+            alic: 3, // 54
+          },
+        ],
+      },
+      15,
+    );
+
+    expect(facA.letra).toBe("A");
+    expect(facA.resumen).toEqual({
+      impNeto: 1800,
+      impTotConc: 0,
+      impOpEx: 500,
+      impIVA: 378,
+      impTrib: 54,
+      impTotal: 2732,
+    });
+    expect(facA.request.detalles[0]?.tributos).toEqual([
+      { id: 7, desc: "Percepción IIBB CABA", baseImp: 1800, alic: 3, importe: 54 },
+    ]);
   });
 
   it("exige comprobante asociado para notas de crédito y respeta tope de consumidor final", () => {
