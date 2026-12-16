@@ -4,11 +4,11 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedContext } from "@/lib/server";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const ctx = await getAuthenticatedContext();
+    const ctx = await getAuthenticatedContext(request);
     if (!ctx) {
       return NextResponse.json({ error: "No autenticado." }, { status: 401 });
     }

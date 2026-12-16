@@ -49,10 +49,14 @@ CREATE TABLE IF NOT EXISTS emisores (
   domicilio text,
   inicio_actividades text,
   whatsapp_phone text UNIQUE,
+  webhook_url text,
+  webhook_secret text,
   delegacion_ok boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE emisores ADD COLUMN IF NOT EXISTS whatsapp_phone text;
+ALTER TABLE emisores ADD COLUMN IF NOT EXISTS webhook_url text;
+ALTER TABLE emisores ADD COLUMN IF NOT EXISTS webhook_secret text;
 CREATE UNIQUE INDEX IF NOT EXISTS emisores_whatsapp_phone_unique ON emisores(whatsapp_phone) WHERE whatsapp_phone IS NOT NULL;
 CREATE INDEX IF NOT EXISTS emisores_usuario_idx ON emisores(usuario_id);
 
@@ -138,6 +142,30 @@ CREATE TABLE IF NOT EXISTS sandbox_secuencias (
   ultimo_nro integer NOT NULL DEFAULT 0,
   PRIMARY KEY (emisor_id, pto_vta, cbte_tipo)
 );
+
+CREATE TABLE IF NOT EXISTS api_keys (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  emisor_id uuid NOT NULL REFERENCES emisores(id) ON DELETE CASCADE,
+  nombre text NOT NULL,
+  key_prefix text NOT NULL,
+  key_hash text NOT NULL UNIQUE,
+  last_used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  revoked_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS api_keys_emisor_idx ON api_keys(emisor_id);
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  emisor_id uuid NOT NULL REFERENCES emisores(id) ON DELETE CASCADE,
+  event text NOT NULL,
+  target_url text NOT NULL,
+  status_code integer,
+  ok boolean NOT NULL DEFAULT false,
+  error text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS webhook_deliveries_emisor_idx ON webhook_deliveries(emisor_id, created_at);
 `;
 
 export async function ensureSchema(db: FacturaiDb): Promise<void> {

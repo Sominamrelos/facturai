@@ -23,6 +23,14 @@ export function AuthView({ dbDriver, onAuthenticated }: AuthViewProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  async function safeJson(res: Response): Promise<Record<string, unknown>> {
+    const ct = res.headers.get("content-type") ?? "";
+    if (ct.includes("application/json")) {
+      return (await res.json()) as Record<string, unknown>;
+    }
+    return { error: `El servidor respondió HTTP ${res.status}.` };
+  }
+
   async function submitDemo() {
     setError(null);
     setBusy(true);
@@ -32,12 +40,14 @@ export function AuthView({ dbDriver, onAuthenticated }: AuthViewProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ demo: true }),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok) {
-        setError(data.error || "No se pudo ingresar a la cuenta demo.");
+        setError(String(data.error || "No se pudo ingresar a la cuenta demo."));
         return;
       }
       onAuthenticated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error de conexión al iniciar sesión.");
     } finally {
       setBusy(false);
     }
@@ -69,12 +79,14 @@ export function AuthView({ dbDriver, onAuthenticated }: AuthViewProps) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok) {
-        setError(data.error || "Revisá los datos ingresados.");
+        setError(String(data.error || "Revisá los datos ingresados."));
         return;
       }
       onAuthenticated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error de conexión.");
     } finally {
       setBusy(false);
     }

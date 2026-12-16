@@ -1,0 +1,144 @@
+{
+  "name": "FacturAI · 01 Post-emisión (PDF + Planilla / Email)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "facturai-emitido",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "node-webhook-trigger",
+      "name": "Webhook FacturAI (comprobante.emitido)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.event }}",
+              "value2": "comprobante.emitido"
+            }
+          ]
+        }
+      },
+      "id": "node-if-emitido",
+      "name": "¿Es comprobante.emitido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ ($env.FACTURAI_BASE_URL || 'http://app:3000') + $json.body.data.pdfPath }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer REEMPLAZAR_CON_TU_API_KEY"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "node-download-pdf",
+      "name": "Descargar PDF oficial con QR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [740, 220]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1",
+              "name": "archivo",
+              "value": "={{ 'Factura_' + $node['Webhook FacturAI (comprobante.emitido)'].json.body.data.letra + '_' + $node['Webhook FacturAI (comprobante.emitido)'].json.body.data.numeroFormateado + '.pdf' }}",
+              "type": "string"
+            },
+            {
+              "id": "f2",
+              "name": "cliente",
+              "value": "={{ $node['Webhook FacturAI (comprobante.emitido)'].json.body.data.receptor.nombre }}",
+              "type": "string"
+            },
+            {
+              "id": "f3",
+              "name": "emailCliente",
+              "value": "={{ $node['Webhook FacturAI (comprobante.emitido)'].json.body.data.receptor.email || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "f4",
+              "name": "cae",
+              "value": "={{ $node['Webhook FacturAI (comprobante.emitido)'].json.body.data.cae }}",
+              "type": "string"
+            },
+            {
+              "id": "f5",
+              "name": "total",
+              "value": "={{ $node['Webhook FacturAI (comprobante.emitido)'].json.body.data.impTotal }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-prepare-row",
+      "name": "Preparar datos para Drive / Sheets / Gmail",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1000, 220]
+    }
+  ],
+  "connections": {
+    "Webhook FacturAI (comprobante.emitido)": {
+      "main": [
+        [
+          {
+            "node": "¿Es comprobante.emitido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es comprobante.emitido?": {
+      "main": [
+        [
+          {
+            "node": "Descargar PDF oficial con QR",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar PDF oficial con QR": {
+      "main": [
+        [
+          {
+            "node": "Preparar datos para Drive / Sheets / Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "America/Argentina/Buenos_Aires"
+  }
+}

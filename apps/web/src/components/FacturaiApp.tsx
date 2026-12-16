@@ -19,13 +19,15 @@ import {
   RotateCcw,
   Smartphone,
   Users,
+  Workflow,
   Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ComprobanteSheet } from "./ComprobanteSheet";
+import { IntegrationsPanel } from "./IntegrationsPanel";
 import { WhatsAppPanel } from "./WhatsAppPanel";
 
-type TabId = "chat" | "whatsapp" | "comprobantes" | "clientes" | "arca";
+type TabId = "chat" | "whatsapp" | "automatizaciones" | "comprobantes" | "clientes" | "arca";
 
 interface RuntimeInfo {
   arcaMode: "arca-homologacion" | "arca-produccion" | "sandbox-demo";
@@ -348,6 +350,11 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
       subtitle:
         "Facturá desde WhatsApp con botones interactivos de confirmación (sin LLM) y envío automático del PDF con QR.",
     },
+    automatizaciones: {
+      title: "Automatizaciones (n8n)",
+      subtitle:
+        "Conectá FacturAI con n8n mediante API Keys Bearer y webhooks firmados HMAC-SHA256.",
+    },
     comprobantes: {
       title: "Comprobantes",
       subtitle: `Historial de emisiones y borradores del punto de venta ${pad(workspace.emisor.ptoVta, 4)}.`,
@@ -403,6 +410,19 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
               <span className="nav-item-left">
                 <Smartphone size={16} />
                 WhatsApp
+              </span>
+            </button>
+
+            <button
+              id="nav-automatizaciones"
+              type="button"
+              className="nav-item"
+              data-active={tab === "automatizaciones"}
+              onClick={() => setTab("automatizaciones")}
+            >
+              <span className="nav-item-left">
+                <Workflow size={16} />
+                Automatizaciones
               </span>
             </button>
 
@@ -631,6 +651,8 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
             onWorkspaceChanged={refreshWorkspace}
           />
         )}
+
+        {tab === "automatizaciones" && <IntegrationsPanel />}
 
         {tab === "comprobantes" && (
           <section className="page-section" aria-label="Listado de comprobantes">

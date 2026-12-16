@@ -15,6 +15,13 @@
       "when": 1796927221432,
       "tag": "0001_grey_madripoor",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797443616468,
+      "tag": "0002_flowery_professor_monster",
+      "breakpoints": true
     }
   ]
 }

@@ -52,6 +52,8 @@ export const emisores = pgTable(
     domicilio: text("domicilio"),
     inicioActividades: text("inicio_actividades"),
     whatsappPhone: text("whatsapp_phone").unique(),
+    webhookUrl: text("webhook_url"),
+    webhookSecret: text("webhook_secret"),
     delegacionOk: boolean("delegacion_ok").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -173,6 +175,40 @@ export const sandboxSecuencias = pgTable(
   (t) => [primaryKey({ columns: [t.emisorId, t.ptoVta, t.cbteTipo] })],
 );
 
+export const apiKeys = pgTable(
+  "api_keys",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    emisorId: uuid("emisor_id")
+      .notNull()
+      .references(() => emisores.id, { onDelete: "cascade" }),
+    nombre: text("nombre").notNull(),
+    keyPrefix: text("key_prefix").notNull(),
+    keyHash: text("key_hash").notNull().unique(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [index("api_keys_emisor_idx").on(t.emisorId)],
+);
+
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    emisorId: uuid("emisor_id")
+      .notNull()
+      .references(() => emisores.id, { onDelete: "cascade" }),
+    event: text("event").notNull(),
+    targetUrl: text("target_url").notNull(),
+    statusCode: integer("status_code"),
+    ok: boolean("ok").notNull().default(false),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("webhook_deliveries_emisor_idx").on(t.emisorId, t.createdAt)],
+);
+
 export const schema = {
   usuarios,
   sesiones,
@@ -182,4 +218,6 @@ export const schema = {
   comprobanteItems,
   auditLogs,
   sandboxSecuencias,
+  apiKeys,
+  webhookDeliveries,
 };

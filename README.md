@@ -37,15 +37,17 @@ pnpm dev
 
 Al abrir la app podés ingresar en un clic con la cuenta demo (`demo@facturai.ar` / `demo1234`) o registrar tu propia cuenta con tu CUIT.
 
-### Despliegue con Docker (VPS, Coolify, Dokploy, Railway, Render o Fly.io)
+### Despliegue con Docker + n8n (VPS, Coolify, Dokploy, Railway, Render o Fly.io)
 
-Levantá **FacturAI + PostgreSQL 16** en producción con un solo comando:
+Levantá **FacturAI + PostgreSQL 16 + n8n** con un solo comando:
 
 ```bash
 docker compose up -d --build
 ```
 
-- Healthcheck listo en `GET /api/health`.
+- FacturAI corre en `http://localhost:3000` (healthcheck en `GET /api/health`) y **n8n** en `http://localhost:5678`.
+- Desde n8n llamá a FacturAI por la red interna en `http://app:3000` usando una **API Key Bearer** creada en la pestaña **Automatizaciones** (`POST /api/integrations/borradores`, `GET /api/integrations/resumen`, `GET /api/comprobantes/:id/pdf`).
+- En `n8n/workflows/` tenés 3 templates listos para importar (post-emisión con PDF, cobro de Mercado Pago → borrador, y alerta semanal del tope del Monotributo).
 - Si desplegás en **Railway**, **Render**, **Fly.io** o **Coolify**, apuntá directamente al `Dockerfile` de la raíz, agregá un servicio PostgreSQL (`DATABASE_URL`) y opcionalmente cargá `ARCA_CERT_PEM_BASE64` y `ARCA_KEY_PEM_BASE64` como secretos.
 - Para levantar **solo** PostgreSQL 16 durante el desarrollo local:
 
