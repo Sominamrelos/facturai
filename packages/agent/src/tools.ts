@@ -342,15 +342,61 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
           .positive()
           .describe("Número del comprobante emitido a anular (ej. 124)"),
         ptoVta: z.number().int().positive().optional(),
+        importeParcial: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Si se indica, arma una Nota de Crédito parcial por ese monto en lugar de anular el 100%"),
         motivo: z.string().default("Anulación de comprobante"),
       }),
-      execute: async ({ facturaNumero, ptoVta, motivo }) => {
+      execute: async ({ facturaNumero, ptoVta, importeParcial, motivo }) => {
         const original = await store.buscarComprobantePorNumero(facturaNumero, ptoVta);
         if (!original || original.estado !== "emitido" || !original.cbteNro) {
           emitEvent("prepararNotaCredito", `No se encontró factura emitida #${facturaNumero}`, false);
           return {
             ok: false,
             error: `No encontré una factura emitida con número ${facturaNumero}.`,
+          };
+        }
+
+        if (original.clase === "nota_credito") {
+          emitEvent("prepararNotaCredito", `El comprobante #${facturaNumero} ya es una Nota de Crédito`, false);
+          return {
+            ok: false,
+            error: `El comprobante #${facturaNumero} ya es una Nota de Crédito y no puede anularse con otra Nota de Crédito.`,
+          };
+        }
+
+        // Evitar doble anulación total sobre el mismo comprobante emitido
+        const emitidos = await store.listarComprobantes({ estado: "emitido", limite: 50 });
+        const ncPrevias = emitidos.filter(
+          (c) =>
+            c.clase === "nota_credito" &&
+            c.comprobantesAsociados?.some(
+              (a) =>
+                a.tipo === original.cbteTipo &&
+                a.ptoVta === original.ptoVta &&
+                a.nro === original.cbteNro,
+            ),
+        );
+        const totalYaAcreditado = ncPrevias.reduce((acc, nc) => acc + nc.impTotal, 0);
+        const saldoDisponible = Math.round((original.impTotal - totalYaAcreditado) * 100) / 100;
+
+        if (saldoDisponible <= 0) {
+          const ultimaNc = ncPrevias[0]!;
+          const ncNro = `${String(ultimaNc.ptoVta).padStart(4, "0")}-${String(ultimaNc.cbteNro ?? 0).padStart(8, "0")}`;
+          emitEvent("prepararNotaCredito", `Factura #${facturaNumero} ya anulada por NC ${ncNro}`, false);
+          return {
+            ok: false,
+            error: `La factura ${String(original.ptoVta).padStart(4, "0")}-${String(original.cbteNro).padStart(8, "0")} ya fue anulada totalmente por la Nota de Crédito ${ultimaNc.letra} ${ncNro}.`,
+          };
+        }
+
+        if (importeParcial !== undefined && importeParcial > saldoDisponible) {
+          emitEvent("prepararNotaCredito", `Importe parcial excede saldo ($${saldoDisponible})`, false);
+          return {
+            ok: false,
+            error: `El monto a acreditar ($${importeParcial.toLocaleString("es-AR")}) supera el saldo pendiente de la factura ($${saldoDisponible.toLocaleString("es-AR")}).`,
           };
         }
 
@@ -363,6 +409,24 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
           cuit: emisor.cuit,
           cbteFch: original.fechaEmision,
         };
+
+        const esParcial = importeParcial !== undefined && importeParcial < original.impTotal;
+        const ncItems = esParcial
+          ? [
+              {
+                descripcion: `Anulación parcial (${motivo}) — comp. ${String(original.ptoVta).padStart(4, "0")}-${String(original.cbteNro).padStart(8, "0")}`,
+                cantidad: 1,
+                unidadMedida: "unidades",
+                precioUnitario: importeParcial,
+                bonificacionPct: 0,
+                alicuotaIvaId: original.items[0]?.alicuotaIvaId ?? ALICUOTA_IVA.VEINTIUNO,
+              },
+            ]
+          : original.items.map((it) => ({
+              ...it,
+              descripcion: `Anulación: ${it.descripcion}`,
+            }));
+        const ncTributos = esParcial ? undefined : original.tributos;
 
         const preparada = armarSolicitudCae(
           {
@@ -381,10 +445,8 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
             moneda: original.moneda,
             cotizacion: original.cotizacion,
             preciosIncluyenIva: original.preciosIncluyenIva,
-            items: original.items.map((it) => ({
-              ...it,
-              descripcion: `Anulación: ${it.descripcion}`,
-            })),
+            items: ncItems,
+            tributos: ncTributos,
             comprobantesAsociados: [cbteAsoc],
           },
           1,
@@ -404,11 +466,16 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
           moneda: original.moneda,
           cotizacion: original.cotizacion,
           preciosIncluyenIva: original.preciosIncluyenIva,
+          condicionVenta: original.condicionVenta ?? "Contado",
           receptor: original.receptor,
           items: preparada.borrador.items,
           impNeto: preparada.resumen.impNeto,
+          impTotConc: preparada.resumen.impTotConc,
+          impOpEx: preparada.resumen.impOpEx,
           impIVA: preparada.resumen.impIVA,
+          impTrib: preparada.resumen.impTrib,
           impTotal: preparada.resumen.impTotal,
+          tributos: ncTributos,
           comprobantesAsociados: [cbteAsoc],
           motivo,
         });

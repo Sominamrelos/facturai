@@ -241,4 +241,74 @@ describe("@facturai/whatsapp (Meta Cloud API)", () => {
       expect(btnMsg.body).toContain("50.000");
     }
   });
+
+  it("anula factura por WhatsApp emitiendo Nota de Crédito asociada con PDF y bloquea doble anulación", async () => {
+    handle = await createFacturaiDb({ pgliteDataDir: "memory://" });
+    await seedDemoAccount(handle.db);
+    const sender = new InMemoryWhatsAppSender();
+
+    // 1. Pedir anulación de la factura 124
+    const t1 = await handleWhatsAppEvent({
+      db: handle.db,
+      sender,
+      event: {
+        kind: "text",
+        messageId: "m-nc-1",
+        from: "5491155550101",
+        text: "Anulá la factura 124",
+        timestamp: "1733800200",
+      },
+    });
+    expect(t1.action).toBe("draft_buttons");
+    expect(t1.comprobanteId).toBeDefined();
+
+    const preview = sender.sent[0];
+    expect(preview?.kind).toBe("interactive_buttons");
+    if (preview?.kind === "interactive_buttons") {
+      expect(preview.body).toContain("Nota de Crédito C");
+      expect(preview.body).toContain("0003-00000124");
+    }
+
+    // 2. Confirmar con botón → emite Nota de Crédito C en ARCA/sandbox y envía PDF con QR
+    const t2 = await handleWhatsAppEvent({
+      db: handle.db,
+      sender,
+      event: {
+        kind: "button_reply",
+        messageId: "m-nc-2",
+        from: "5491155550101",
+        buttonId: `confirm:${t1.comprobanteId}`,
+        buttonTitle: "Confirmar y emitir",
+        timestamp: "1733800210",
+      },
+    });
+    expect(t2.action).toBe("confirmed_and_emitted");
+
+    const pdfMsg = sender.sent[1];
+    expect(pdfMsg?.kind).toBe("document");
+    if (pdfMsg?.kind === "document") {
+      expect(pdfMsg.filename).toMatch(/^nota_credito_C_0003-\d{8}\.pdf$/);
+      expect(pdfMsg.caption).toContain("CAE");
+      expect(pdfMsg.pdfBytesLength).toBeGreaterThan(3_000);
+    }
+
+    // 3. Intentar anular la misma factura 124 por segunda vez → bloqueado
+    const t3 = await handleWhatsAppEvent({
+      db: handle.db,
+      sender,
+      event: {
+        kind: "text",
+        messageId: "m-nc-3",
+        from: "5491155550101",
+        text: "Anulá la factura 124",
+        timestamp: "1733800220",
+      },
+    });
+    expect(t3.action).toBe("agent_reply");
+    const dupMsg = sender.sent[2];
+    expect(dupMsg?.kind).toBe("text");
+    if (dupMsg?.kind === "text") {
+      expect(dupMsg.body).toContain("ya fue anulada");
+    }
+  });
 });

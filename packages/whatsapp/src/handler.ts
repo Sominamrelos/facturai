@@ -79,6 +79,13 @@ function formatDraftPreviewBody(draft: ComprobanteRecord): string {
     `• Cond. IVA (RG 5616): ${labelCondicionIva(draft.receptor.condicionIvaId)}`,
   ];
 
+  if (draft.comprobantesAsociados?.[0]) {
+    const asoc = draft.comprobantesAsociados[0];
+    lines.push(
+      `• Comprobante asociado: ${pad(asoc.ptoVta, 4)}-${pad(asoc.nro, 8)} (Cód. ${pad(asoc.tipo, 3)})`,
+    );
+  }
+
   if (draft.receptor.domicilio) {
     lines.push(`• Domicilio: ${draft.receptor.domicilio}`);
   }

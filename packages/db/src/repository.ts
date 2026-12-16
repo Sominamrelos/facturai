@@ -434,10 +434,15 @@ export class TenantFacturaiRepository implements AgentStore {
       .select()
       .from(comprobantes)
       .where(and(...conditions))
-      .limit(1);
+      .limit(10);
 
     const hydrated = await this.hydrateComprobantes(rows);
-    return hydrated[0] ?? null;
+    return (
+      hydrated.find((c) => c.clase === "factura") ??
+      hydrated.find((c) => c.clase === "nota_debito") ??
+      hydrated[0] ??
+      null
+    );
   }
 
   async obtenerComprobante(id: string): Promise<ComprobanteRecord | null> {
