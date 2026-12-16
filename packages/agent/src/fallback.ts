@@ -35,10 +35,13 @@ function parseAmount(text: string): { amount: number; moneda: string } | null {
     if (num > 0) return { amount: Math.round(num * 1000 * 100) / 100, moneda: isUsd ? MONEDA.DOLARES : MONEDA.PESOS };
   }
 
-  // Quita CUITs y números de comprobante antes de buscar importes
+  // Quita CUITs, números de comprobante, domicilios, porcentajes y punto de venta antes de buscar importes
   const withoutIds = text
     .replace(/\b\d{2}-?\d{8}-?\d\b/g, " ")
-    .replace(/\b\d{4}-\d{8}\b/g, " ");
+    .replace(/\b\d{4}-\d{8}\b/g, " ")
+    .replace(/\bdomicilio\s+[^,;\n]+/gi, " ")
+    .replace(/\b\d+(?:[.,]\d+)?\s*%/g, " ")
+    .replace(/\b(?:pv|punto\s+de\s+venta)\s+\d{1,5}\b/gi, " ");
 
   const matches = [...withoutIds.matchAll(/(?:\$|ars|usd|u\$s)?\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)/gi)];
   for (const m of matches) {
@@ -149,19 +152,60 @@ export async function runLocalDemoAgent(params: {
 
   const execOpts = { toolCallId: "demo-local", messages: [] as never[], context: {} };
 
-  // 1. Nota de crédito / anulación
-  if (/\b(anul[aá]|nota\s+de\s+cr[eé]dito|nc\b)/i.test(lower)) {
-    const numMatch = lastUser.match(/(?:\d{4}-)?0*(\d{1,8})\b/);
-    if (!numMatch?.[1]) {
+  // 1. Nota de crédito / anulación (incluye seguimiento en 2 turnos si en el turno previo pidió el número)
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant")?.content ?? "";
+  const isNcFollowUp =
+    /qu[eé]\s+n[uú]mero\s+de\s+factura\s+quer[eé]s\s+anular/i.test(lastAssistant) &&
+    /^\s*(?:#|nro\.?\s*)?(?:\d{4}-)?0*\d{1,8}\s*$/i.test(lastUser);
+
+  if (/\b(anul[aá]|nota\s+de\s+cr[eé]dito|nc\b)/i.test(lower) || isNcFollowUp) {
+    const explicitRef =
+      lastUser.match(/(?:factura|comprobante|comp\.?|nro\.?|n°|#)\s*(?:[abcm]\s+)?(?:(\d{4})-)?0*(\d{1,8})\b/i) ??
+      lastUser.match(/\b(\d{4})-0*(\d{1,8})\b/) ??
+      (isNcFollowUp ? lastUser.match(/^\s*(?:#|nro\.?\s*)?(?:(\d{4})-)?0*(\d{1,8})\s*$/i) : null);
+
+    // Fallback solo si no es una frase con monto parcial sin número de factura explícito
+    const fallbackNum =
+      !explicitRef && !/\bparcial\b/i.test(lower)
+        ? lastUser.match(/(?:(\d{4})-)?0*(\d{1,8})\b/)
+        : null;
+
+    const ptoVtaStr = explicitRef?.[1] ?? fallbackNum?.[1];
+    const nroStr = explicitRef?.[2] ?? fallbackNum?.[2];
+
+    if (!nroStr) {
       return {
         reply: "¿Qué número de factura querés anular? Por ejemplo: *\"Anulá la factura 124\"*.",
         toolEvents,
         mode: "demo-local",
       };
     }
-    const facturaNumero = Number(numMatch[1]);
+
+    const facturaNumero = Number(nroStr);
+    const ptoVta = ptoVtaStr ? Number(ptoVtaStr) : undefined;
+
+    // Si pide anulación parcial ("parcial por 20.000"), extraer importeParcial quitando el nro de factura
+    let importeParcial: number | undefined;
+    if (/\bparcial\b/i.test(lower) || /\bpor\s+\$?\s*\d/i.test(lower)) {
+      const withoutInvoiceRef = lastUser.replace(
+        /(?:factura|comprobante|comp\.?|nro\.?|n°|#)\s*(?:[abcm]\s+)?(?:\d{4}-)?0*\d{1,8}\b/gi,
+        " ",
+      );
+      const parcialAmt = parseAmount(withoutInvoiceRef);
+      if (parcialAmt && parcialAmt.amount > 0) {
+        importeParcial = parcialAmt.amount;
+      }
+    }
+
     const res = (await tools.prepararNotaCredito.execute(
-      { facturaNumero, motivo: "Anulación solicitada por el usuario" },
+      {
+        facturaNumero,
+        ptoVta,
+        importeParcial,
+        motivo: importeParcial
+          ? "Anulación parcial solicitada por el usuario"
+          : "Anulación solicitada por el usuario",
+      },
       execOpts,
     )) as { ok: boolean; error?: string; comprobanteOriginal?: string; letra?: string; impTotal?: number };
 
@@ -174,7 +218,7 @@ export async function runLocalDemoAgent(params: {
     }
 
     return {
-      reply: `Listo, armé el borrador de **Nota de Crédito ${res.letra}** para anular el comprobante **${res.comprobanteOriginal}** por **${formatMoneyAr(res.impTotal ?? 0, MONEDA.PESOS)}**.\n\nRevisá la vista previa y tocá **Confirmar y emitir en ARCA** cuando quieras autorizarla.`,
+      reply: `Listo, armé el borrador de **Nota de Crédito ${res.letra}**${importeParcial ? " parcial" : ""} para anular el comprobante **${res.comprobanteOriginal}** por **${formatMoneyAr(res.impTotal ?? 0, MONEDA.PESOS)}**.\n\nRevisá la vista previa y tocá **Confirmar y emitir en ARCA** cuando quieras autorizarla.`,
       draftCreated: getDraftCreated(),
       toolEvents,
       mode: "demo-local",

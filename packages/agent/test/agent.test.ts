@@ -282,4 +282,60 @@ describe("@facturai/agent", () => {
     expect(res.draftCreated?.condicionVenta).toBe("Cuenta Corriente");
     expect(res.draftCreated?.tributos?.[0]?.alic).toBe(3);
   });
+
+  it("no confunde número de domicilio con monto cuando falta el importe", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content: "Facturale a Juan Pérez por consultoría, domicilio Av. Santa Fe 2450",
+        },
+      ],
+    });
+
+    expect(res.draftCreated).toBeUndefined();
+    expect(res.reply.toLowerCase()).toContain("monto");
+  });
+
+  it("permite anulación parcial por monto sin confundir el monto con el número de factura", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content: "Nota de crédito parcial por 20.000 de la factura 124",
+        },
+      ],
+    });
+
+    expect(res.draftCreated).toBeDefined();
+    expect(res.draftCreated?.clase).toBe("nota_credito");
+    expect(res.draftCreated?.comprobantesAsociados?.[0]?.nro).toBe(124);
+    expect(res.draftCreated?.impTotal).toBe(20000);
+  });
+
+  it("resuelve anulación en 2 turnos cuando el usuario responde el número después", async () => {
+    const { store } = createTestStore();
+    const t1 = await runFacturaiAgent({
+      store,
+      messages: [{ role: "user", content: "Anulá una factura" }],
+    });
+    expect(t1.draftCreated).toBeUndefined();
+    expect(t1.reply).toContain("número de factura");
+
+    const t2 = await runFacturaiAgent({
+      store,
+      messages: [
+        { role: "user", content: "Anulá una factura" },
+        { role: "assistant", content: t1.reply },
+        { role: "user", content: "124" },
+      ],
+    });
+    expect(t2.draftCreated).toBeDefined();
+    expect(t2.draftCreated?.clase).toBe("nota_credito");
+    expect(t2.draftCreated?.comprobantesAsociados?.[0]?.nro).toBe(124);
+  });
 });

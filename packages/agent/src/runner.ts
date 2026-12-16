@@ -51,10 +51,12 @@ export async function runFacturaiAgent(options: RunAgentOptions): Promise<AgentT
   const emisor = await options.store.getEmisor();
   const system = buildSystemPrompt(emisor, todayArgentinaIso());
 
+  const windowedMessages = options.messages.slice(-20);
+
   const result = await generateText({
     model: resolved.model,
     system,
-    messages: options.messages,
+    messages: windowedMessages,
     tools,
     stopWhen: stepCountIs(6),
   });
