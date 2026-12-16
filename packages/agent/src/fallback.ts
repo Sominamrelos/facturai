@@ -242,9 +242,9 @@ export async function runLocalDemoAgent(params: {
     };
   }
 
-  // 4. Consulta directa de CUIT en padrón (sin orden de facturar)
+  // 4. Consulta directa de CUIT en padrón (solo si no hay una orden de facturar en curso)
   const cuitInMsg = extractCuit(lastUser);
-  if (cuitInMsg && !/\b(factur|haceme|emit|cobr)/i.test(lower)) {
+  if (cuitInMsg && !/\b(factur|haceme|emit|cobr|arm[aá]|prepar[aá])/i.test(recentUserText)) {
     const res = (await tools.consultarCuit.execute({ cuit: cuitInMsg }, execOpts)) as {
       ok: boolean;
       error?: string;
@@ -377,10 +377,10 @@ export async function runLocalDemoAgent(params: {
         };
         if (agenda.clientes.length > 1) {
           const opciones = agenda.clientes
-            .map((c) => `• **${c.nombre}** (${c.docTipo === DOC_TIPO.CUIT ? formatCuit(c.docNro) : "Consumidor Final"})`)
+            .map((c) => `• **${c.nombre}** — CUIT ${c.docTipo === DOC_TIPO.CUIT ? formatCuit(c.docNro) : "Consumidor Final"}`)
             .join("\n");
           return {
-            reply: `Encontré varios clientes que coinciden con **"${clientHint}"**:\n\n${opciones}\n\n¿A cuál le facturo?`,
+            reply: `Hay más de un cliente que coincide con **"${clientHint}"**. Especificame el **CUIT** del destinatario para evitar errores:\n\n${opciones}`,
             toolEvents,
             mode: "demo-local",
           };

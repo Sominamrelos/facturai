@@ -204,14 +204,21 @@ export class TenantFacturaiRepository implements AgentStore {
       .orderBy(desc(clientes.createdAt));
 
     const mapped = rows.map(this.mapCliente);
-    const q = query.trim().toLowerCase();
+    const norm = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .trim();
+
+    const q = norm(query);
     if (!q) return mapped;
 
     const qDigits = q.replace(/[^0-9]/g, "");
     return mapped.filter(
       (c) =>
-        c.nombre.toLowerCase().includes(q) ||
-        (c.email?.toLowerCase().includes(q) ?? false) ||
+        norm(c.nombre).includes(q) ||
+        (c.email ? norm(c.email).includes(q) : false) ||
         (qDigits.length >= 4 && c.docNro.includes(qDigits)),
     );
   }

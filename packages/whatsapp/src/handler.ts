@@ -1,4 +1,4 @@
-import { runFacturaiAgent, type ComprobanteRecord } from "@facturai/agent";
+import { runFacturaiAgent, type AgentMessage, type ComprobanteRecord } from "@facturai/agent";
 import { formatCuit, type ArcaClient } from "@facturai/arca";
 import {
   findEmisorIdByWhatsAppPhone,
@@ -7,6 +7,31 @@ import {
 } from "@facturai/db";
 import { generarFacturaPdf, labelCondicionIva } from "@facturai/pdf";
 import type { WhatsAppInboundEvent, WhatsAppSender } from "./types";
+
+const SESSION_TTL_MS = 15 * 60 * 1000;
+const MAX_HISTORY_MESSAGES = 6;
+const waSessions = new Map<string, { updatedAt: number; messages: AgentMessage[] }>();
+
+function getConversationHistory(key: string): AgentMessage[] {
+  const entry = waSessions.get(key);
+  if (!entry) return [];
+  if (Date.now() - entry.updatedAt > SESSION_TTL_MS) {
+    waSessions.delete(key);
+    return [];
+  }
+  return entry.messages;
+}
+
+function saveConversationHistory(key: string, messages: AgentMessage[]): void {
+  waSessions.set(key, {
+    updatedAt: Date.now(),
+    messages: messages.slice(-MAX_HISTORY_MESSAGES),
+  });
+}
+
+function clearConversationHistory(key: string): void {
+  waSessions.delete(key);
+}
 
 function pad(n: number, len: number): string {
   return String(n).padStart(len, "0");
@@ -68,12 +93,20 @@ export interface HandleWhatsAppEventOptions {
   isProduction?: boolean;
 }
 
+function extractDisambiguationCuits(reply: string): string[] {
+  const matches = reply.match(/\b\d{2}-\d{8}-\d\b/g) ?? [];
+  const unique = [...new Set(matches)];
+  return unique.length >= 2 && unique.length <= 3 ? unique : [];
+}
+
 /**
  * Procesa un evento entrante de WhatsApp manteniendo la regla central de seguridad:
  * - Mensajes de texto → pasan por `runFacturaiAgent` (que SOLO crea borradores) y devuelven
  *   botones interactivos nativos de WhatsApp (`Confirmar y emitir` / `Descartar`).
  * - Taps en botones (`confirm:<id>` / `cancel:<id>`) → ejecutan directamente contra el repositorio
  *   PostgreSQL y ARCA SIN volver a pasar por el LLM, y envían el PDF oficial con QR.
+ * - Taps en botones de desambiguación (`cuit:<11digitos>`) → continúan el turno del agente
+ *   recordando monto y concepto previos para armar el borrador.
  */
 export async function handleWhatsAppEvent(options: HandleWhatsAppEventOptions): Promise<{
   handled: boolean;
@@ -95,16 +128,24 @@ export async function handleWhatsAppEvent(options: HandleWhatsAppEventOptions): 
   }
 
   const repo = new TenantFacturaiRepository({ db, emisorId, arcaClient });
+  const sessionKey = `${emisorId}:${event.from}`;
 
-  // 1. Respuesta a botón interactivo (NO pasa por el LLM)
+  let agentInputText: string | null = event.kind === "text" ? event.text : null;
+
+  // 1. Respuesta a botón interactivo
   if (event.kind === "button_reply") {
-    if (event.buttonId.startsWith("confirm:")) {
-      const draftId = event.buttonId.slice("confirm:".length);
-      try {
-        const [{ comprobante }, emisor] = await Promise.all([
-          repo.confirmarYEmitir(draftId),
-          repo.getEmisor(),
-        ]);
+    if (event.buttonId.startsWith("cuit:")) {
+      const cuitDigits = event.buttonId.slice("cuit:".length).replace(/[^0-9]/g, "");
+      agentInputText = `CUIT ${cuitDigits.length === 11 ? formatCuit(cuitDigits) : cuitDigits}`;
+    } else {
+      clearConversationHistory(sessionKey);
+      if (event.buttonId.startsWith("confirm:")) {
+        const draftId = event.buttonId.slice("confirm:".length);
+        try {
+          const [{ comprobante }, emisor] = await Promise.all([
+            repo.confirmarYEmitir(draftId),
+            repo.getEmisor(),
+          ]);
 
         const pv = pad(comprobante.ptoVta, 4);
         const nro = pad(comprobante.cbteNro ?? 0, 8);
@@ -184,17 +225,22 @@ export async function handleWhatsAppEvent(options: HandleWhatsAppEventOptions): 
       return { handled: true, action: "cancelled", comprobanteId: draftId };
     }
 
-    await sender.sendText(event.from, "No reconocí esa acción. Escribime qué necesitás facturar.");
-    return { handled: true, action: "unknown_button" };
+      await sender.sendText(event.from, "No reconocí esa acción. Escribime qué necesitás facturar.");
+      return { handled: true, action: "unknown_button" };
+    }
   }
 
-  // 2. Mensaje de texto libre → pasa por el agente (que nunca puede emitir)
+  // 2. Mensaje de texto libre (o tap en botón cuit:<cuit>) → pasa por el agente con contexto reciente (nunca puede emitir)
+  const history = getConversationHistory(sessionKey);
+  const nextMessages: AgentMessage[] = [...history, { role: "user", content: agentInputText ?? "" }];
+
   const turn = await runFacturaiAgent({
     store: repo,
-    messages: [{ role: "user", content: event.text }],
+    messages: nextMessages,
   });
 
   if (turn.draftCreated) {
+    clearConversationHistory(sessionKey);
     await sender.sendInteractiveButtons({
       to: event.from,
       header: "Vista previa del comprobante",
@@ -213,6 +259,27 @@ export async function handleWhatsAppEvent(options: HandleWhatsAppEventOptions): 
     };
   }
 
-  await sender.sendText(event.from, turn.reply.replaceAll("**", "*"));
+  saveConversationHistory(sessionKey, [
+    ...nextMessages,
+    { role: "assistant", content: turn.reply },
+  ]);
+
+  const formattedReply = turn.reply.replaceAll("**", "*");
+  const cuitButtons = extractDisambiguationCuits(turn.reply);
+  if (cuitButtons.length >= 2) {
+    await sender.sendInteractiveButtons({
+      to: event.from,
+      header: "Elegí el CUIT del cliente",
+      body: formattedReply,
+      footer: "Tocá un CUIT o escribí otro distinto",
+      buttons: cuitButtons.map((cuit) => ({
+        id: `cuit:${cuit.replace(/[^0-9]/g, "")}`,
+        title: cuit,
+      })),
+    });
+    return { handled: true, action: "agent_reply" };
+  }
+
+  await sender.sendText(event.from, formattedReply);
   return { handled: true, action: "agent_reply" };
 }

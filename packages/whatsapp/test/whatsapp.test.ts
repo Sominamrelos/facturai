@@ -191,4 +191,54 @@ describe("@facturai/whatsapp (Meta Cloud API)", () => {
     expect(after?.cbteNro).toBe(125);
     expect(after?.cae).toMatch(/^\d{14}$/);
   });
+
+  it("desambigua por CUIT en 2 turnos por WhatsApp recordando monto y concepto", async () => {
+    handle = await createFacturaiDb({ pgliteDataDir: "memory://" });
+    await seedDemoAccount(handle.db);
+    const sender = new InMemoryWhatsAppSender();
+
+    // Turno 1: nombre ambiguo ("Juan" coincide con Juan Pérez y Juan Gómez)
+    const t1 = await handleWhatsAppEvent({
+      db: handle.db,
+      sender,
+      event: {
+        kind: "text",
+        messageId: "m-amb-1",
+        from: "5491155550101",
+        text: "Facturale a Juan 50 lucas por diseño web",
+        timestamp: "1733800100",
+      },
+    });
+    expect(t1.action).toBe("agent_reply");
+    const askMsg = sender.sent[0];
+    expect(askMsg?.kind).toBe("interactive_buttons");
+    if (askMsg?.kind === "interactive_buttons") {
+      expect(askMsg.body).toContain("CUIT");
+      expect(askMsg.buttons.map((b) => b.id)).toEqual([
+        "cuit:20345678914",
+        "cuit:20289123459",
+      ]);
+    }
+
+    // Turno 2: el usuario toca el botón del CUIT y el bot recuerda los 50.000 y el concepto
+    const t2 = await handleWhatsAppEvent({
+      db: handle.db,
+      sender,
+      event: {
+        kind: "button_reply",
+        messageId: "m-amb-2",
+        from: "5491155550101",
+        buttonId: "cuit:20345678914",
+        buttonTitle: "20-34567891-4",
+        timestamp: "1733800110",
+      },
+    });
+    expect(t2.action).toBe("draft_buttons");
+    const btnMsg = sender.sent[1];
+    expect(btnMsg?.kind).toBe("interactive_buttons");
+    if (btnMsg?.kind === "interactive_buttons") {
+      expect(btnMsg.body).toContain("Juan Pérez");
+      expect(btnMsg.body).toContain("50.000");
+    }
+  });
 });

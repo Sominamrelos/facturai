@@ -139,7 +139,7 @@ async function safeParseJson(res: Response): Promise<Record<string, unknown>> {
 }
 
 export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
-  const [tab, setTab] = useState<TabId>("chat");
+  const [tab, setTab] = useState<TabId>("whatsapp");
   const [workspace, setWorkspace] = useState<WorkspaceData>(initialData);
   const [messages, setMessages] = useState<ChatItem[]>([]);
   const [input, setInput] = useState("");
@@ -388,19 +388,6 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
 
           <nav className="nav-list">
             <button
-              id="nav-chat"
-              type="button"
-              className="nav-item"
-              data-active={tab === "chat"}
-              onClick={() => setTab("chat")}
-            >
-              <span className="nav-item-left">
-                <MessageSquare size={16} />
-                Facturar
-              </span>
-            </button>
-
-            <button
               id="nav-whatsapp"
               type="button"
               className="nav-item"
@@ -410,6 +397,19 @@ export function FacturaiApp({ initialData }: { initialData: WorkspaceData }) {
               <span className="nav-item-left">
                 <Smartphone size={16} />
                 WhatsApp
+              </span>
+            </button>
+
+            <button
+              id="nav-chat"
+              type="button"
+              className="nav-item"
+              data-active={tab === "chat"}
+              onClick={() => setTab("chat")}
+            >
+              <span className="nav-item-left">
+                <MessageSquare size={16} />
+                Chat web
               </span>
             </button>
 
