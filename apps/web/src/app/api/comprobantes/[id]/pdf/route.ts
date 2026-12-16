@@ -54,6 +54,7 @@ export async function GET(
       inicioActividades: emisor.inicioActividades,
     },
     receptor: comprobante.receptor,
+    condicionVenta: comprobante.condicionVenta,
     items: comprobante.items.map((it) => ({
       descripcion: it.descripcion,
       cantidad: it.cantidad,

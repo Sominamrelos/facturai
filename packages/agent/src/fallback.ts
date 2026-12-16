@@ -317,6 +317,7 @@ export async function runLocalDemoAgent(params: {
       docNro: string;
       condicionIvaId: (typeof CONDICION_IVA_RECEPTOR)[keyof typeof CONDICION_IVA_RECEPTOR];
       email?: string;
+      domicilio?: string;
     } | null = null;
 
     if (cuit) {
@@ -332,6 +333,7 @@ export async function runLocalDemoAgent(params: {
           docNro: c.docNro,
           condicionIvaId: c.condicionIvaId,
           email: c.email,
+          domicilio: c.domicilio,
         };
       } else if (isValidCuit(cuit)) {
         const pad = (await tools.consultarCuit.execute({ cuit }, execOpts)) as {
@@ -341,6 +343,7 @@ export async function runLocalDemoAgent(params: {
             cuit: string;
             nombreCompleto: string;
             condicionIvaReceptorId: (typeof CONDICION_IVA_RECEPTOR)[keyof typeof CONDICION_IVA_RECEPTOR];
+            domicilioFiscal?: { direccion?: string; localidad?: string };
           };
         };
         if (!pad.ok || !pad.persona) {
@@ -350,11 +353,13 @@ export async function runLocalDemoAgent(params: {
             mode: "demo-local",
           };
         }
+        const domParts = [pad.persona.domicilioFiscal?.direccion, pad.persona.domicilioFiscal?.localidad].filter(Boolean);
         receptor = {
           nombre: pad.persona.nombreCompleto,
           docTipo: DOC_TIPO.CUIT,
           docNro: pad.persona.cuit,
           condicionIvaId: pad.persona.condicionIvaReceptorId,
+          domicilio: domParts.length > 0 ? domParts.join(", ") : undefined,
         };
       } else {
         return {
@@ -394,6 +399,7 @@ export async function runLocalDemoAgent(params: {
             docNro: c.docNro,
             condicionIvaId: c.condicionIvaId,
             email: c.email,
+            domicilio: c.domicilio,
           };
         } else {
           return {
@@ -421,16 +427,59 @@ export async function runLocalDemoAgent(params: {
     const esProducto = /\b(venta\s+de|producto|productos|mercader[ií]a|equipo|notebook|insumos?)\b/i.test(
       recentUserText,
     );
-    const concepto = esProducto ? CONCEPTO.PRODUCTOS : CONCEPTO.SERVICIOS;
+    const esServicio = /\b(servicio|servicios|consultor[ií]a|dise[nñ]o|abono|soporte|honorarios)\b/i.test(
+      recentUserText,
+    );
+    const concepto =
+      esProducto && esServicio
+        ? CONCEPTO.PRODUCTOS_Y_SERVICIOS
+        : esProducto
+          ? CONCEPTO.PRODUCTOS
+          : CONCEPTO.SERVICIOS;
+
+    const clase: "factura" | "nota_debito" = /\bnota\s+de\s+d[eé]bito\b/i.test(recentUserText)
+      ? "nota_debito"
+      : "factura";
+    const letraMatch =
+      recentUserText.match(/\b(?:factura|nota\s+de\s+d[eé]bito)\s+tipo\s+([abcm])\b/i) ??
+      recentUserText.match(/\b(?:factura|nota\s+de\s+d[eé]bito)\s+([bcm])\b/i) ??
+      recentUserText.match(/\b(?:[Ff]actura|[Nn]ota\s+de\s+d[eé]bito)\s+(A)\b(?=\s+(?:a|para|por|al|con|de|sin)\b|[.,;]|$)/);
+    const letraSolicitada = letraMatch?.[1]?.toUpperCase() as "A" | "B" | "C" | "M" | undefined;
+
+    const condicionVenta:
+      | "Contado"
+      | "Transferencia bancaria"
+      | "Cuenta Corriente"
+      | "Tarjeta de Débito"
+      | "Tarjeta de Crédito"
+      | "Cheque"
+      | "Otra" = /\b(cuenta\s+corriente|cta\.?\s*cte\.?)\b/i.test(recentUserText)
+      ? "Cuenta Corriente"
+      : /\btransferencia\b/i.test(recentUserText)
+        ? "Transferencia bancaria"
+        : /\btarjeta\s+de\s+cr[eé]dito\b/i.test(recentUserText)
+          ? "Tarjeta de Crédito"
+          : /\btarjeta\s+de\s+d[eé]bito\b/i.test(recentUserText)
+            ? "Tarjeta de Débito"
+            : /\bcheque\b/i.test(recentUserText)
+              ? "Cheque"
+              : "Contado";
+
+    const domMatch = recentUserText.match(/\bdomicilio\s+([^,;\n]+)/i);
+    const receptorDomicilio = domMatch?.[1]?.trim() || receptor.domicilio;
 
     const draftRes = (await tools.prepararFactura.execute(
       {
+        clase,
+        letraSolicitada,
         receptorNombre: receptor.nombre,
         receptorClienteId: receptor.clienteId,
         receptorDocTipo: receptor.docTipo,
         receptorDocNro: receptor.docNro,
         receptorCondicionIvaId: receptor.condicionIvaId,
         receptorEmail: receptor.email,
+        receptorDomicilio,
+        condicionVenta,
         concepto,
         fechaServicioDesde: monthRange?.desde,
         fechaServicioHasta: monthRange?.hasta,

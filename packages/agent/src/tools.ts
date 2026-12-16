@@ -107,6 +107,14 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
       description:
         "Valida todas las reglas fiscales (tipo A/B/C/M, RG 5616, fechas, IVA) y crea un BORRADOR de factura para que el usuario revise y confirme con botón. NO emite en ARCA.",
       inputSchema: z.object({
+        clase: z
+          .enum(["factura", "nota_debito"])
+          .default("factura")
+          .describe("Tipo de comprobante: factura o nota_debito"),
+        letraSolicitada: z
+          .enum(["A", "B", "C", "M"])
+          .optional()
+          .describe("Letra solicitada por el usuario (se valida contra las reglas obligatorias de ARCA)"),
         receptorNombre: z.string().min(1).describe("Nombre o razón social del cliente"),
         receptorClienteId: z.string().optional().describe("ID del cliente en la agenda, si existe"),
         receptorDocTipo: z
@@ -119,6 +127,22 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
           .default(CONDICION_IVA_RECEPTOR.CONSUMIDOR_FINAL)
           .describe("1=RI, 4=Exento, 5=Consumidor Final, 6=Monotributo, 13=Monotributo Social"),
         receptorEmail: z.string().email().optional(),
+        receptorDomicilio: z
+          .string()
+          .optional()
+          .describe("Domicilio fiscal o comercial del receptor"),
+        condicionVenta: z
+          .enum([
+            "Contado",
+            "Transferencia bancaria",
+            "Cuenta Corriente",
+            "Tarjeta de Débito",
+            "Tarjeta de Crédito",
+            "Cheque",
+            "Otra",
+          ])
+          .default("Contado")
+          .describe("Condición de venta del comprobante"),
         concepto: z
           .nativeEnum(CONCEPTO)
           .default(CONCEPTO.SERVICIOS)
@@ -168,7 +192,7 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
                 condicionIvaId: input.receptorCondicionIvaId,
                 email: input.receptorEmail,
               },
-              clase: "factura",
+              clase: input.clase,
               concepto: input.concepto,
               fechaEmision: hoy,
               fechaServicioDesde,
@@ -182,9 +206,15 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
             1,
           );
 
+          if (input.letraSolicitada && input.letraSolicitada !== preparada.letra) {
+            const msg = `Según tu condición frente al IVA (${emisor.condicionIvaLabel}) y la del receptor, ARCA exige emitir letra ${preparada.letra} y no letra ${input.letraSolicitada}.`;
+            emitEvent("prepararFactura", `Letra incompatible: ${msg}`, false);
+            return { ok: false, error: msg };
+          }
+
           const draft = await store.crearBorrador({
             estado: "borrador",
-            clase: "factura",
+            clase: input.clase,
             letra: preparada.letra,
             cbteTipo: preparada.cbteTipo,
             ptoVta: emisor.ptoVta,
@@ -196,6 +226,7 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
             moneda: input.moneda,
             cotizacion: input.cotizacion,
             preciosIncluyenIva: input.preciosIncluyenIva,
+            condicionVenta: input.condicionVenta,
             receptor: {
               clienteId: input.receptorClienteId,
               nombre: input.receptorNombre,
@@ -203,6 +234,7 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
               docNro: input.receptorDocNro,
               condicionIvaId: input.receptorCondicionIvaId,
               email: input.receptorEmail,
+              domicilio: input.receptorDomicilio,
             },
             items: preparada.borrador.items,
             impNeto: preparada.resumen.impNeto,
@@ -213,15 +245,18 @@ export function createFacturaiTools(store: AgentStore, callbacks: ToolsCallbacks
           callbacks.onDraftCreated?.(draft);
           emitEvent(
             "prepararFactura",
-            `Borrador Factura ${draft.letra} a ${draft.receptor.nombre} por $${draft.impTotal.toLocaleString("es-AR")}`,
+            `Borrador ${draft.clase === "nota_debito" ? "Nota de Débito" : "Factura"} ${draft.letra} a ${draft.receptor.nombre} por $${draft.impTotal.toLocaleString("es-AR")}`,
           );
 
           return {
             ok: true,
             borradorId: draft.id,
+            clase: draft.clase,
             letra: draft.letra,
             cbteTipo: draft.cbteTipo,
             ptoVta: draft.ptoVta,
+            condicionVenta: draft.condicionVenta,
+            receptorDomicilio: draft.receptor.domicilio,
             impNeto: draft.impNeto,
             impIVA: draft.impIVA,
             impTotal: draft.impTotal,

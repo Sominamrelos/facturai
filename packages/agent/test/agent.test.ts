@@ -221,4 +221,39 @@ describe("@facturai/agent", () => {
     expect(res.reply).toContain("83%");
     expect(res.reply).toContain("Cat. D");
   });
+
+  it("captura condición de venta y domicilio del receptor en el borrador", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content:
+            "Facturale a Juan Pérez 85.000 por consultoría, transferencia bancaria, domicilio Av. Santa Fe 2450",
+        },
+      ],
+    });
+
+    expect(res.draftCreated).toBeDefined();
+    expect(res.draftCreated?.condicionVenta).toBe("Transferencia bancaria");
+    expect(res.draftCreated?.receptor.domicilio).toBe("Av. Santa Fe 2450");
+  });
+
+  it("rechaza letra de factura incompatible con la condición IVA del emisor (Monotributista pidiendo Factura A)", async () => {
+    const { store } = createTestStore();
+    const res = await runFacturaiAgent({
+      store,
+      messages: [
+        {
+          role: "user",
+          content: "Haceme una Factura A a Estudio Norte SRL 120.000 por soporte",
+        },
+      ],
+    });
+
+    expect(res.draftCreated).toBeUndefined();
+    expect(res.reply).toContain("ARCA");
+    expect(res.reply).toContain("C");
+  });
 });

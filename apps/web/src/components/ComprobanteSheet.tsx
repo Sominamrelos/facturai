@@ -160,6 +160,16 @@ export function ComprobanteSheet({
             {IVA_LABELS[comprobante.receptor.condicionIvaId] ?? `Cód. ${comprobante.receptor.condicionIvaId}`}
           </span>
         </div>
+        <div>
+          <span className="fiscal-field-label">Condición de venta</span>
+          <span className="fiscal-field-val">{comprobante.condicionVenta ?? "Contado"}</span>
+        </div>
+        {comprobante.receptor.domicilio && (
+          <div>
+            <span className="fiscal-field-label">Domicilio</span>
+            <span className="fiscal-field-val">{comprobante.receptor.domicilio}</span>
+          </div>
+        )}
         {comprobante.fechaServicioDesde && comprobante.fechaServicioHasta && (
           <div>
             <span className="fiscal-field-label">Período de servicio</span>

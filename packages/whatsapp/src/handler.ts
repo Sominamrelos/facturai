@@ -59,6 +59,13 @@ function formatDraftPreviewBody(draft: ComprobanteRecord): string {
         ? `Nota de Débito ${draft.letra}`
         : `Factura ${draft.letra}`;
 
+  const conceptoLabel =
+    draft.concepto === 1
+      ? "Productos"
+      : draft.concepto === 3
+        ? "Productos y Servicios"
+        : "Servicios";
+
   const receptorDoc =
     draft.receptor.docTipo === 80 && draft.receptor.docNro.length === 11
       ? `CUIT ${formatCuit(draft.receptor.docNro)}`
@@ -70,12 +77,19 @@ function formatDraftPreviewBody(draft: ComprobanteRecord): string {
     `*${docLabel}* · PV ${pad(draft.ptoVta, 4)} (Cód. ${pad(draft.cbteTipo, 3)})`,
     `• Cliente: *${draft.receptor.nombre}* (${receptorDoc})`,
     `• Cond. IVA (RG 5616): ${labelCondicionIva(draft.receptor.condicionIvaId)}`,
-    `• Concepto: ${draft.items.map((i) => i.descripcion).join(", ")}`,
   ];
+
+  if (draft.receptor.domicilio) {
+    lines.push(`• Domicilio: ${draft.receptor.domicilio}`);
+  }
+
+  lines.push(`• Condición de venta: ${draft.condicionVenta ?? "Contado"}`);
+  lines.push(`• Concepto (${conceptoLabel}): ${draft.items.map((i) => i.descripcion).join(", ")}`);
 
   if (draft.fechaServicioDesde && draft.fechaServicioHasta) {
     lines.push(
-      `• Período: ${formatDateAr(draft.fechaServicioDesde)} al ${formatDateAr(draft.fechaServicioHasta)}`,
+      `• Período: ${formatDateAr(draft.fechaServicioDesde)} al ${formatDateAr(draft.fechaServicioHasta)}` +
+        (draft.fechaVtoPago ? ` (Vto. pago: ${formatDateAr(draft.fechaVtoPago)})` : ""),
     );
   }
 
@@ -174,6 +188,7 @@ export async function handleWhatsAppEvent(options: HandleWhatsAppEventOptions): 
             inicioActividades: emisor.inicioActividades,
           },
           receptor: comprobante.receptor,
+          condicionVenta: comprobante.condicionVenta,
           items: comprobante.items.map((it) => ({
             descripcion: it.descripcion,
             cantidad: it.cantidad,

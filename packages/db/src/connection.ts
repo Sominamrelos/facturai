@@ -94,11 +94,13 @@ CREATE TABLE IF NOT EXISTS comprobantes (
   moneda text NOT NULL DEFAULT 'PES',
   cotizacion double precision NOT NULL DEFAULT 1,
   precios_incluyen_iva boolean NOT NULL DEFAULT true,
+  condicion_venta text NOT NULL DEFAULT 'Contado',
   receptor_nombre text NOT NULL,
   receptor_doc_tipo integer NOT NULL,
   receptor_doc_nro text NOT NULL DEFAULT '0',
   receptor_condicion_iva_id integer NOT NULL,
   receptor_email text,
+  receptor_domicilio text,
   imp_neto double precision NOT NULL,
   imp_iva double precision NOT NULL,
   imp_total double precision NOT NULL,
@@ -110,6 +112,8 @@ CREATE TABLE IF NOT EXISTS comprobantes (
   created_at timestamptz NOT NULL DEFAULT now(),
   confirmed_at timestamptz
 );
+ALTER TABLE comprobantes ADD COLUMN IF NOT EXISTS condicion_venta text NOT NULL DEFAULT 'Contado';
+ALTER TABLE comprobantes ADD COLUMN IF NOT EXISTS receptor_domicilio text;
 CREATE INDEX IF NOT EXISTS comprobantes_emisor_idx ON comprobantes(emisor_id, created_at);
 CREATE INDEX IF NOT EXISTS comprobantes_emisor_nro_idx ON comprobantes(emisor_id, pto_vta, cbte_tipo, cbte_nro);
 

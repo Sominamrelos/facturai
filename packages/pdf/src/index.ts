@@ -44,6 +44,7 @@ export interface FacturaPdfInput {
     condicionIvaId: CondicionIvaReceptorId;
     domicilio?: string;
   };
+  condicionVenta?: string;
   items: FacturaPdfItem[];
   impNeto: number;
   impIVA: number;
@@ -308,7 +309,9 @@ export async function generarFacturaPdf(input: FacturaPdfInput): Promise<Buffer>
     }
 
     // Datos del receptor
-    const receptorHeight = input.comprobanteAsociado ? 74 : 58;
+    const hasDomicilio = Boolean(input.receptor.domicilio);
+    const extraLines = (hasDomicilio ? 1 : 0) + (input.comprobanteAsociado ? 1 : 0);
+    const receptorHeight = 58 + extraLines * 15;
     doc.rect(left, y, width, receptorHeight).strokeColor(line).stroke();
     const docLabel =
       input.receptor.docTipo === 80
@@ -317,34 +320,47 @@ export async function generarFacturaPdf(input: FacturaPdfInput): Promise<Buffer>
           ? `DNI: ${input.receptor.docNro}`
           : "Sin identificar";
 
+    let recY = y + 10;
     doc
       .font("Helvetica-Bold")
       .fontSize(8.5)
       .fillColor(ink)
-      .text("Apellido y Nombre / Razón Social: ", left + 12, y + 10, { continued: true })
+      .text("Apellido y Nombre / Razón Social: ", left + 12, recY, { continued: true })
       .font("Helvetica")
       .text(input.receptor.nombre);
+    recY += 15;
 
     doc
       .font("Helvetica-Bold")
-      .text("Documento: ", left + 12, y + 25, { continued: true })
+      .text("Documento: ", left + 12, recY, { continued: true })
       .font("Helvetica")
       .text(`${docLabel}     `, { continued: true })
       .font("Helvetica-Bold")
       .text("Condición frente al IVA: ", { continued: true })
       .font("Helvetica")
       .text(labelCondicionIva(input.receptor.condicionIvaId));
+    recY += 15;
+
+    if (input.receptor.domicilio) {
+      doc
+        .font("Helvetica-Bold")
+        .text("Domicilio: ", left + 12, recY, { continued: true })
+        .font("Helvetica")
+        .text(input.receptor.domicilio);
+      recY += 15;
+    }
 
     doc
       .font("Helvetica-Bold")
-      .text("Condición de venta: ", left + 12, y + 40, { continued: true })
+      .text("Condición de venta: ", left + 12, recY, { continued: true })
       .font("Helvetica")
-      .text("Contado / Transferencia");
+      .text(input.condicionVenta || "Contado");
+    recY += 15;
 
     if (input.comprobanteAsociado) {
       doc
         .font("Helvetica-Bold")
-        .text("Comprobante asociado: ", left + 12, y + 55, { continued: true })
+        .text("Comprobante asociado: ", left + 12, recY, { continued: true })
         .font("Helvetica")
         .text(
           `COD. ${pad(input.comprobanteAsociado.tipo, 3)}  ${pad(input.comprobanteAsociado.ptoVta, 4)}-${pad(input.comprobanteAsociado.nro, 8)}`,

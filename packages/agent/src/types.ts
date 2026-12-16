@@ -65,6 +65,7 @@ export interface ComprobanteRecord {
   moneda: MonedaId;
   cotizacion: number;
   preciosIncluyenIva: boolean;
+  condicionVenta?: string;
   receptor: {
     clienteId?: string;
     nombre: string;
@@ -72,6 +73,7 @@ export interface ComprobanteRecord {
     docNro: string;
     condicionIvaId: CondicionIvaReceptorId;
     email?: string;
+    domicilio?: string;
   };
   items: ItemComprobante[];
   impNeto: number;
