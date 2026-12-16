@@ -14,7 +14,7 @@ const CrearClienteSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const ctx = await getAuthenticatedContext();
+    const ctx = await getAuthenticatedContext(request);
     if (!ctx) {
       return NextResponse.json({ error: "No autenticado." }, { status: 401 });
     }

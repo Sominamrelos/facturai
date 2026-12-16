@@ -6,8 +6,10 @@ import {
   createFacturaiDb,
   seedDemoAccount,
   TenantFacturaiRepository,
+  validateApiKey,
   type AuthSessionContext,
   type DbHandle,
+  type FacturaiDb,
 } from "@facturai/db";
 import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
@@ -135,21 +137,49 @@ export async function getCurrentSession(): Promise<AuthSessionContext | null> {
   return auth.validateSession(token);
 }
 
-export async function getAuthenticatedContext(): Promise<{
+export async function getAuthenticatedContext(request?: Request): Promise<{
   session: AuthSessionContext;
   repo: TenantFacturaiRepository;
+  db: FacturaiDb;
+  authMethod: "session" | "api-key";
 } | null> {
+  const [{ db }, arcaClient] = await Promise.all([getDbHandle(), getRealArcaClient()]);
+
+  // 1. Autenticación por API Key (Authorization: Bearer fai_... o X-API-Key) para n8n / integraciones
+  if (request) {
+    const authHeader = request.headers.get("authorization");
+    const bearer = authHeader?.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : undefined;
+    const rawKey = bearer ?? request.headers.get("x-api-key")?.trim();
+
+    if (rawKey) {
+      const apiSession = await validateApiKey(db, rawKey);
+      if (!apiSession) return null;
+      return {
+        session: apiSession,
+        db,
+        authMethod: "api-key",
+        repo: new TenantFacturaiRepository({
+          db,
+          emisorId: apiSession.emisorId,
+          arcaClient,
+        }),
+      };
+    }
+  }
+
+  // 2. Autenticación por cookie HttpOnly de navegador
   const session = await getCurrentSession();
   if (!session) return null;
 
-  const [{ db }, arcaClient] = await Promise.all([getDbHandle(), getRealArcaClient()]);
   const repo = new TenantFacturaiRepository({
     db,
     emisorId: session.emisorId,
     arcaClient,
   });
 
-  return { session, repo };
+  return { session, repo, db, authMethod: "session" };
 }
 
 export function attachSessionCookie(

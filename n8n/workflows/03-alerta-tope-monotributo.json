@@ -1,0 +1,119 @@
+{
+  "name": "FacturAI · 03 Alerta semanal tope Monotributo",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [1],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "node-schedule",
+      "name": "Todos los lunes 09:00 (AR)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "url": "={{ ($env.FACTURAI_BASE_URL || 'http://app:3000') + '/api/integrations/resumen?periodo=mes_actual' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer REEMPLAZAR_CON_TU_API_KEY"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-get-resumen",
+      "name": "Consultar resumen en FacturAI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.alertaTope80 }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "node-if-tope",
+      "name": "¿Superó el 80% del tope?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "m1",
+              "name": "mensajeAlerta",
+              "value": "={{ '⚠️ Alerta Monotributo Cat. ' + $json.resumen.categoriaMonotributo + ': llevás el ' + $json.resumen.porcentajeTopeMonotributo + '% del tope anual ($' + $json.resumen.acumuladoUltimos12Meses + ' / $' + $json.resumen.topeAnualMonotributo + '). Revisalo con tu contador.' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-build-alert",
+      "name": "Armar mensaje de alerta (conectar WhatsApp / Email / Telegram)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [980, 240]
+    }
+  ],
+  "connections": {
+    "Todos los lunes 09:00 (AR)": {
+      "main": [
+        [
+          {
+            "node": "Consultar resumen en FacturAI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar resumen en FacturAI": {
+      "main": [
+        [
+          {
+            "node": "¿Superó el 80% del tope?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Superó el 80% del tope?": {
+      "main": [
+        [
+          {
+            "node": "Armar mensaje de alerta (conectar WhatsApp / Email / Telegram)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "America/Argentina/Buenos_Aires"
+  }
+}

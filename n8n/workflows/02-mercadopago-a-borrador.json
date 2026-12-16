@@ -1,0 +1,63 @@
+{
+  "name": "FacturAI · 02 Cobro Mercado Pago -> Borrador ARCA",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mercadopago-cobro",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "node-mp-webhook",
+      "name": "Webhook Mercado Pago",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.FACTURAI_BASE_URL || 'http://app:3000') + '/api/integrations/borradores' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer REEMPLAZAR_CON_TU_API_KEY"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"receptor\": {\n    \"nombre\": {{ JSON.stringify($json.body.payer?.name || 'Consumidor Final') }},\n    \"docTipo\": 99,\n    \"docNro\": \"0\",\n    \"condicionIvaId\": 5,\n    \"email\": {{ JSON.stringify($json.body.payer?.email || undefined) }}\n  },\n  \"concepto\": 2,\n  \"items\": [\n    {\n      \"descripcion\": {{ JSON.stringify($json.body.description || 'Cobro Mercado Pago') }},\n      \"cantidad\": 1,\n      \"precioUnitario\": {{ Number($json.body.transaction_amount || 0) }}\n    }\n  ],\n  \"autoConfirm\": false\n}",
+        "options": {}
+      },
+      "id": "node-create-draft",
+      "name": "Crear borrador validado en FacturAI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [540, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Mercado Pago": {
+      "main": [
+        [
+          {
+            "node": "Crear borrador validado en FacturAI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "America/Argentina/Buenos_Aires"
+  }
+}

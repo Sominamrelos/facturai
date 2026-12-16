@@ -32,6 +32,7 @@ import {
 } from "@facturai/invoicing";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { FacturaiDb } from "./connection";
+import { dispatchOutgoingWebhook } from "./integrations";
 import {
   auditLogs,
   clientes,
@@ -88,6 +89,8 @@ export interface TenantRepositoryOptions {
   /** Cliente real de ARCA (si está configurado con certificado en homologación o producción) */
   arcaClient?: ArcaClient | null;
   lockProvider?: LockProvider;
+  /** Fetch inyectable para tests de webhooks salientes (n8n) */
+  webhookFetch?: typeof fetch;
 }
 
 /**
@@ -143,6 +146,7 @@ export class TenantFacturaiRepository implements AgentStore {
   private readonly arcaClient: ArcaClient | null;
   private readonly lockProvider: LockProvider;
   private readonly stateStore: PgEmissionStateStore;
+  private readonly webhookFetch?: typeof fetch;
 
   constructor(options: TenantRepositoryOptions) {
     this.db = options.db;
@@ -150,6 +154,7 @@ export class TenantFacturaiRepository implements AgentStore {
     this.arcaClient = options.arcaClient ?? null;
     this.lockProvider = options.lockProvider ?? sharedLockProvider;
     this.stateStore = new PgEmissionStateStore(this.db, this.emisorId);
+    this.webhookFetch = options.webhookFetch;
   }
 
   async getEmisor(): Promise<EmisorProfile> {
@@ -550,10 +555,39 @@ export class TenantFacturaiRepository implements AgentStore {
     const updated = await this.obtenerComprobante(rec.id);
     if (!updated) throw new Error("Error cargando comprobante emitido.");
 
+    const modo = this.arcaClient ? "arca-real" : "sandbox-demo";
+    await dispatchOutgoingWebhook({
+      db: this.db,
+      emisorId: this.emisorId,
+      event: "comprobante.emitido",
+      fetchImpl: this.webhookFetch,
+      payload: {
+        comprobanteId: updated.id,
+        clase: updated.clase,
+        letra: updated.letra,
+        cbteTipo: updated.cbteTipo,
+        ptoVta: updated.ptoVta,
+        cbteNro: updated.cbteNro,
+        numeroFormateado: `${String(updated.ptoVta).padStart(4, "0")}-${String(updated.cbteNro ?? 0).padStart(8, "0")}`,
+        fechaEmision: updated.fechaEmision,
+        cae: updated.cae,
+        caeFchVto: updated.caeFchVto,
+        impNeto: updated.impNeto,
+        impIVA: updated.impIVA,
+        impTotal: updated.impTotal,
+        moneda: updated.moneda,
+        receptor: updated.receptor,
+        items: updated.items,
+        pdfPath: `/api/comprobantes/${updated.id}/pdf`,
+        qrUrl: updated.qrUrl,
+        modo,
+      },
+    });
+
     return {
       comprobante: updated,
       emision,
-      modo: this.arcaClient ? "arca-real" : "sandbox-demo",
+      modo,
     };
   }
 
